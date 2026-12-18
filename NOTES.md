@@ -136,7 +136,7 @@ Sources: E `ReadInput3`, H constants 80–107, 115–119.
 | 104 | `cell_t_min` | signed ÷10 | °C | H |
 | 106 | `bat_cycles` | as-is | | |
 | 107 | `v_bat_inv` | ÷10 | V | |
-| 115–119 | `serial` | ASCII, low byte first | | decodes to `3072050319` ✓ |
+| 115–119 | `serial` | ASCII, low byte first | | decodes to the serial on the inverter label ✓ |
 
 **Not decoded on purpose.** Regs 81–82 (BMS max charge/discharge current): E uses ÷10 in one struct
 and ÷100 in another, and H says 0.01 A. The live value 800 would mean 8 A or 80 A. Left out until

@@ -1,0 +1,30 @@
+# Portainer stack for the collector. Paste into Portainer → Stacks → Add stack,
+# and set the variables marked "required" in the stack's Environment section.
+# The image is built by GitHub Actions (.github/workflows/collector-image.yml).
+# Leave INGEST_URL and INGEST_TOKEN blank to collect locally only: readings stay
+# in the volume and are sent once both are set (nothing unsent is ever pruned).
+services:
+  solar-collector:
+    image: ${COLLECTOR_IMAGE:-ghcr.io/1linx/solar-monitor-collector:latest}
+    container_name: solar-collector
+    restart: unless-stopped
+    stop_grace_period: 20s
+    environment:
+      LUX_HOST: ${LUX_HOST:?required, the dongle LAN IP}
+      LUX_PORT: ${LUX_PORT:-8000}
+      LUX_DATALOG: ${LUX_DATALOG:?required, 10-char dongle serial}
+      LUX_INVERTER_SERIAL: ${LUX_INVERTER_SERIAL:?required, 10-char inverter serial}
+      LUX_REPLY_HEARTBEATS: "false"
+      POLL_SECONDS: ${POLL_SECONDS:-10}
+      INGEST_URL: ${INGEST_URL:-}
+      INGEST_TOKEN: ${INGEST_TOKEN:-}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      TZ: Europe/London
+    volumes:
+      - collector-data:/data
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+
+volumes:
+  collector-data:

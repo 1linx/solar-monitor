@@ -1,0 +1,50 @@
+import type { RequestHandler } from './$types';
+import { getLive } from '#lib/server/live.ts';
+
+/** Server-Sent Events: pushes the latest reading whenever the collector writes a new one. */
+export const GET: RequestHandler = ({ request }) => {
+  let interval: ReturnType<typeof setInterval> | undefined;
+  let lastKey = '';
+  let lastSent = 0;
+
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      const enc = new TextEncoder();
+      const push = (s: string) => controller.enqueue(enc.encode(s));
+      const send = () => {
+        try {
+          const p = getLive();
+          const key = `${p.snapshot?.ts ?? 0}|${p.collector.connection}|${p.collector.lastErrorAt}|${p.collector.backlog}`;
+          // push on change, and at least every 15 s so the client's "updated Xs ago" and staleness stay honest
+          if (key !== lastKey || Date.now() - lastSent > 15_000) {
+            push(`data: ${JSON.stringify(p)}\n\n`);
+            lastKey = key;
+            lastSent = Date.now();
+          }
+        } catch (e) {
+          push(`event: failure\ndata: ${JSON.stringify((e as Error).message)}\n\n`);
+        }
+      };
+      send();
+      interval = setInterval(send, 2000);
+      request.signal.addEventListener('abort', () => {
+        clearInterval(interval);
+        try {
+          controller.close();
+        } catch {}
+      });
+    },
+    cancel() {
+      clearInterval(interval);
+    },
+  });
+
+  return new Response(stream, {
+    headers: {
+      'content-type': 'text/event-stream',
+      'cache-control': 'no-cache, no-transform',
+      connection: 'keep-alive',
+      'x-accel-buffering': 'no', // stop nginx buffering the stream
+    },
+  });
+};

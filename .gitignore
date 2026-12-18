@@ -1,0 +1,46 @@
+# Dependencies
+node_modules/
+
+# Build output (SvelteKit / adapter-node / Vite)
+build/
+.svelte-kit/
+.vite/
+vite.config.*.timestamp-*
+
+# Secrets and local config: never commit. .env.example is the template.
+.env
+.env.*
+!.env.example
+
+# Data: SQLite databases and their WAL/SHM files, backups, the local data dir
+data/
+*.db
+*.db-wal
+*.db-shm
+*.db-journal
+*.sqlite
+*.sqlite3
+*.bak
+
+# Docker image exports (docker save … > solar-collector.tar.gz)
+*.tar
+*.tar.gz
+
+# Logs and PM2
+logs/
+*.log
+npm-debug.log*
+.pm2/
+
+# Test / coverage
+coverage/
+
+# OS and editor clutter
+.DS_Store
+Thumbs.db
+.idea/
+*.swp
+*~
+
+# Claude Code: per-user local settings
+.claude/settings.local.json

@@ -1,0 +1,151 @@
+# Solar Monitor
+
+A self-hosted monitor for a **LuxPower hybrid inverter**. It talks to the inverter's WiFi dongle
+directly over the home network instead of going through LuxCloud. It stores every reading and shows
+it in an installable web app with live power flow.
+
+Built for a Lux 3600 (3.6 kW hybrid) with 6.4 kWh of battery and two PV arrays. The protocol code
+should work for other LuxPower/EG4 models that use the same dongle.
+
+> **Status:** read-only monitoring works. Remote control (charge/discharge windows) is planned
+> behind an explicit `ENABLE_WRITES` flag. See [Roadmap](#roadmap).
+
+## Features
+
+- **Live power flow:** solar → home / battery / grid, updated every 10 s via Server-Sent Events.
+- **Today at a glance:** generation, home use, import/export, battery in/out and self-sufficiency,
+  from the inverter's own energy counters.
+- **Array comparison:** PV1 vs PV2 output per installed kWp, so different orientations compare fairly.
+- **Battery detail:** state of charge, cell voltages and temperatures, cycle count, health.
+- **Honest status:** the app says whether data is live, catching up after an outage, or stale, and why
+  (collector offline, or inverter unreachable).
+- **Installable PWA:** add it to your phone's home screen; it opens full screen and shows the last
+  reading when offline.
+- **Survives outages:** the collector buffers locally and backfills when the connection returns.
+- **Locked down:** password plus authenticator-app (TOTP) 2FA, a strict CSP, and nothing exposed on
+  the home network. See the security summary in [DEPLOY.md](DEPLOY.md#security-summary).
+
+## How it works
+
+```
+  Inverter + WiFi dongle            NAS (Docker / Portainer)                Server (PM2)
+ ┌───────────────────────┐  LAN   ┌──────────────────────────┐   HTTPS   ┌─────────────────────────┐
+ │ TCP :8000             │◀──────▶│ collector                │──────────▶│ SvelteKit website       │◀── phone / browser
+ │ Lux framing (A1 1A)   │  poll  │  · one persistent socket │   push    │  · /api/ingest (token)  │    (password login)
+ │ over Modbus registers │  10 s  │  · local SQLite buffer   │  batches  │  · SQLite               │
+ └───────────────────────┘        └──────────────────────────┘           └─────────────────────────┘
+```
+
+- **`collector/`** owns the only connection to the dongle (it copes badly with more than one client).
+  It reads input registers 0–119 every 10 s, decodes and scales them, writes them to a local SQLite
+  database, and pushes new rows to the website. All its connections are outbound, so nothing at home
+  needs to be exposed to the internet.
+- **`src/`** is the website: a SvelteKit app (`adapter-node`) that receives readings at `/api/ingest`
+  (bearer token), stores them, and serves the dashboard behind a single-user password login.
+
+The dongle protocol is not plain Modbus TCP: it is LuxPower's own framing wrapped around Modbus-style
+register reads. It was ported from the reference implementations listed under [Credits](#credits), and
+every register is documented with its scaling and source in **[NOTES.md](NOTES.md)**.
+
+## Requirements
+
+- A LuxPower (or EG4) inverter whose WiFi dongle accepts local connections on TCP port 8000.
+  Some dongle firmware blocks this. `npm run read-once` will tell you quickly.
+- Node.js 20+ (developed on 24).
+- For deployment: somewhere on the home LAN to run the collector (Docker), and a server to host the
+  website. See **[DEPLOY.md](DEPLOY.md)**.
+
+## Quick start (local)
+
+```sh
+git clone https://github.com/1linx/solar-monitor.git
+cd solar-monitor
+npm ci
+cp .env.example .env
+```
+
+Fill in `.env`. For a first test you only need the inverter settings:
+
+```sh
+LUX_HOST=192.168.1.x         # the dongle's IP on your network
+LUX_DATALOG=XXXXXXXXXX       # dongle serial (label or LuxCloud)
+```
+
+Check the dongle answers before running anything else:
+
+```sh
+npm run read-once            # one read of registers 0–39; prints decoded values and your inverter serial
+```
+
+Then run the website and collector together:
+
+```sh
+npm run -s secret            # → INGEST_TOKEN, and again for SESSION_SECRET
+npm run -s hash-password     # → APP_PASSWORD_HASH (prompts for a password)
+npm run -s totp-setup        # → TOTP_SECRET (scan the QR code with your authenticator app)
+# put those in .env, with INGEST_URL=http://localhost:5180/api/ingest and WEB_DB_PATH=./data/web.db
+
+npm run dev                  # website: http://localhost:5180
+npm run collector            # in a second terminal
+```
+
+## Scripts
+
+| Command | What it does |
+|---|---|
+| `npm run dev` | Website dev server on port 5180 |
+| `npm run collector` | Start the collector (reads `.env`) |
+| `npm run read-once` | One-shot diagnostic read of input registers 0–39 |
+| `npm run probe -- 0 40 80` | Dump raw register blocks |
+| `npm run build` / `npm start` | Production build / run it |
+| `npm test` | Unit tests (packet codec, CRC, register decoding, TOTP, auth, ingest validation) |
+| `npm run typecheck` | svelte-check + tsc |
+| `npm run -s secret` | Generate a random token |
+| `npm run -s hash-password` | Generate `APP_PASSWORD_HASH` |
+| `npm run -s totp-setup` | Register an authenticator app → `TOTP_SECRET` |
+
+Stop the collector before running `read-once` or `probe`, so only one client talks to the dongle.
+
+## Project layout
+
+```
+collector/            NAS process
+  lux/packet.ts       frame encode/decode, CRC, stream reassembly
+  lux/registers.ts    register decoding and scaling
+  lux/client.ts       persistent connection, reconnect/backoff, request matching
+  pusher.ts           batched HTTPS push with local buffering
+  schema.ts           reading columns shared with the website
+src/                  SvelteKit website (routes, auth, service worker)
+migrations/           plain SQL migrations, applied at startup
+deploy/nas/           Portainer stack for the collector
+tests/                Vitest suites, including golden frames from the reference repos
+Dockerfile            collector image
+ecosystem.config.cjs  PM2 config for the website
+```
+
+## Configuration
+
+All settings are environment variables, documented in **[.env.example](.env.example)**. Real values
+(serials, IPs, tokens, password hash) belong only in your local `.env`, in Portainer's stack
+environment, or in the server's `.env`. Never commit them.
+
+## Roadmap
+
+- [x] Local protocol client, collector, SQLite storage
+- [x] Live page, push to remote site, installable PWA
+- [x] Password + authenticator-app 2FA
+- [ ] 5-minute rollups and retention on the server
+- [ ] Today (stacked day chart + SOC), Arrays (PV1 vs PV2 per kWp), History (daily/monthly kWh)
+- [ ] Writes behind `ENABLE_WRITES`: an allow-list of registers, a confirmation step and an audit log,
+      queued on the server and picked up by the collector (no inbound connections at home)
+- [ ] Tariff awareness (e.g. Octopus Agile) for cheap-rate charging
+
+## Credits
+
+The dongle protocol and register map were ported from, and cross-checked against:
+
+- [celsworth/lxp-bridge](https://github.com/celsworth/lxp-bridge) and its wiki: MIT, © Chris Elsworth
+- [jaredmauch/eg4-bridge](https://github.com/jaredmauch/eg4-bridge), a maintained fork: MIT, © Chris Elsworth
+- [ant0nkr/luxpower-ha-integration](https://github.com/ant0nkr/luxpower-ha-integration): MIT, © ant0nkr
+
+See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). This project is not affiliated with LuxPower.
