@@ -34,6 +34,8 @@ export interface OctopusEvent {
   addable: boolean;
   /** What the automatic scheduling did with it, when it first appeared. */
   auto: { result: string; message: string | null } | null;
+  /** Cancelled in the Octopus app (a booking that's no longer listed). */
+  gone: boolean;
 }
 
 const zero = (): Money => ({ importKwh: 0, importPence: 0, standingPence: 0, exportKwh: 0, exportPence: 0, netPence: 0, days: 0 });
@@ -152,7 +154,7 @@ export function octopusView(db: Database.Database, now = Date.now()) {
   }
 
   const evRows = db
-    .prepare('SELECT code, campaign, name, start_at, end_at, participant, auto_result, auto_message FROM octopus_events ORDER BY start_at DESC LIMIT 60')
+    .prepare('SELECT code, campaign, name, start_at, end_at, participant, auto_result, auto_message, gone_at FROM octopus_events ORDER BY start_at DESC LIMIT 80')
     .all() as {
     code: string;
     campaign: string;
@@ -162,6 +164,7 @@ export function octopusView(db: Database.Database, now = Date.now()) {
     participant: number;
     auto_result: string | null;
     auto_message: string | null;
+    gone_at: number | null;
   }[];
   const schedStatus = db.prepare("SELECT status FROM schedule WHERE kind = ? AND event_start = ? AND event_end = ? AND status != 'cancelled' ORDER BY id DESC LIMIT 1").pluck();
   const events: OctopusEvent[] = evRows.map((e) => {
@@ -175,8 +178,9 @@ export function octopusView(db: Database.Database, now = Date.now()) {
       endAt: e.end_at,
       participant: !!e.participant,
       scheduled,
-      addable: !scheduled && e.start_at > now && validLength(minutes) && londonDay(e.start_at) === londonDay(e.end_at - 1),
+      addable: !scheduled && !e.gone_at && e.start_at > now && validLength(minutes) && londonDay(e.start_at) === londonDay(e.end_at - 1),
       auto: e.auto_result && e.auto_result !== 'past' ? { result: e.auto_result, message: e.auto_message } : null,
+      gone: e.gone_at != null,
     };
   });
 

@@ -195,10 +195,22 @@ your balance and Octoplus status, and events from your flexibility campaigns (fr
 sessions). Costs are worked out at the rate in force for each half-hour, VAT included. Your account
 number, MPANs and meter serials are looked up from the key and kept only in the database.
 
-Every new event is added to the Schedule automatically the first time a sync sees it: free
-electricity sessions charge during the session, Saving Sessions charge in the hours before. Each event
-is handled once, so removing one from the Schedule is respected. If one can't be added (it overlaps
-another, say), the Octopus page says why and offers the button to add it by hand.
+Happy Hours, Power Ups and Saving Sessions come from Octopus's app backend
+(`api.backend.octopus.energy`, undocumented; ported from the BottlecapDave Home Assistant integration).
+Every response is checked field by field, and if reading any source that feeds the schedule fails for
+two hours, the page shows a warning and a notification says so (and again when it recovers).
+
+Every new event you're signed up or booked for is added to the Schedule automatically the first time a
+sync sees it: free electricity sessions, Happy Hours and Power Ups charge during the hour, Saving Sessions
+charge in the hours before. A booking cancelled or moved in the Octopus app comes off or moves in the
+schedule too. Each event is handled once, so removing one from the Schedule is respected. If one can't
+be added (it overlaps another, say), the Octopus page says why and offers a button to add it by hand.
+
+**Weekend Happy Hours:** the Octopus page lists open slots with an estimate of the free energy each is
+worth (the house's usual use that hour, plus what the battery can take from its usual level, less
+solar), and suggests the best ones your tokens cover. When a new weekend's slots appear you get a
+notification with the suggestions. Booking stays in the Octopus app.
+
 Smart-meter data reaches Octopus a day or so late, so the Octopus page always trails the Today page.
 
 ### Notifications

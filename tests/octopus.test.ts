@@ -169,6 +169,17 @@ describe('syncOctopus', () => {
             },
           });
         if (q.includes('balance')) return json({ data: { account: { balance: 4321 } } });
+        if (q.includes('savingSessions')) {
+          if (!url.startsWith('https://api.backend.octopus.energy/')) return json({ errors: [{ message: 'Cannot query field savingSessions' }] });
+          return json({
+            data: {
+              savingSessions: {
+                events: [{ id: 77, code: 'EVENT_HH', startAt: '2026-01-17T10:00:00+00:00', endAt: '2026-01-17T11:00:00+00:00', eventType: 'WEEKEND_HAPPY_HOUR', capacityStatus: null, tokenCost: 2, rewardPerKwhInOctoPoints: 0, targetRegion: [] }],
+                account: { hasJoinedCampaign: true, tokenBalance: 5, signedUpMeterPoint: { regionId: 3 }, joinedEvents: [{ eventId: 77, startAt: '2026-01-17T10:00:00+00:00', endAt: '2026-01-17T11:00:00+00:00', eventType: 'WEEKEND_HAPPY_HOUR' }] },
+              },
+            },
+          });
+        }
         return json({ errors: [{ message: 'unexpected query' }] });
       }
       const auth = (init?.headers as Record<string, string> | undefined)?.authorization;
@@ -215,7 +226,15 @@ describe('syncOctopus', () => {
     ]);
     expect(getState(db, 'balance')!.value).toEqual({ pence: 4321 });
     expect(getState(db, 'octoplus')!.value).toEqual({ status: 'ENROLLED', campaigns: ['Free Electricity'] });
-    expect(db.prepare('SELECT code, participant FROM octopus_events').all()).toEqual([{ code: 'FE1', participant: 1 }]);
+    expect(db.prepare('SELECT code, campaign, participant FROM octopus_events ORDER BY code').all()).toEqual([
+      { code: 'FE1', campaign: 'free_electricity', participant: 1 },
+      { code: 'ss-77', campaign: 'happy_hour', participant: 1 }, // booked Happy Hour, from the app backend
+    ]);
+    // The Happy Hour went straight into the schedule; FE1 is months away, so it waits for a later sync.
+    expect(db.prepare('SELECT kind, status FROM schedule ORDER BY event_start').all()).toEqual([{ kind: 'free', status: 'scheduled' }]);
+    expect(db.prepare("SELECT handled_at FROM octopus_events WHERE code = 'FE1'").pluck().get()).toBeNull();
+    expect(getState<{ tokenBalance: number }>(db, 'sessions')!.value.tokenBalance).toBe(5);
+    expect(calls.some((c) => c.startsWith('https://api.backend.octopus.energy/'))).toBe(true);
     expect(calls.some((c) => c.includes('marketing_x'))).toBe(false); // only event-like campaigns are queried
     // Second run: nothing new; account comes from the cache.
     const before = calls.length;

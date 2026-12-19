@@ -38,6 +38,16 @@
 
   const span = (a: number, b: number) => `${londonHHMM(a)}–${londonHHMM(b)}`;
   const STATUS: Record<string, string> = { scheduled: 'In the schedule', charging: 'Charging now', done: 'Charged', missed: 'Missed' };
+  const tokenHours = (n: number) => {
+    const h = Math.floor(n / 2);
+    return `enough for ${h} Happy Hour${h === 1 ? '' : 's'} · use by 14 Feb`;
+  };
+  let octoCampaigns = $derived([...(data.octoplus?.campaigns ?? []), ...(data.happy?.joinedCampaign ? ['Saving Sessions'] : [])]);
+  const evStatus = (code: string) => [...data.upcoming, ...data.past].find((e) => e.code === code)?.scheduled ?? null;
+  const when = (t: number) => {
+    const d = dayFmt.format(t);
+    return d === dayFmt.format(data.now) ? londonHHMM(t) : `${d} ${londonHHMM(t)}`;
+  };
   const pct = (a: number, b: number | null) => (b == null || b === 0 ? null : ((a - b) / b) * 100);
 </script>
 
@@ -79,6 +89,19 @@
     </form>
   </div>
   {#if form && 'error' in form && form.error}<p class="err" role="alert"><span aria-hidden="true">■</span> {form.error}</p>{/if}
+  {#each data.problems as p (p.part)}
+    <p class="alert" role="alert">
+      <span aria-hidden="true">▲</span> <strong>Out of step with Octopus:</strong> can’t read {p.what} since {when(p.since)}{p.okAt
+        ? ` (last worked ${when(p.okAt)})`
+        : ''}. New bookings won’t be scheduled until this is fixed. <span class="why">{p.error}</span>
+    </p>
+  {/each}
+  {#if data.happy?.unknownTypes.length}
+    <p class="alert" role="status">
+      <span aria-hidden="true">▲</span> Octopus sent event types this site doesn’t know ({data.happy.unknownTypes.join(', ')}), so they aren’t scheduled. The
+      scheme may have changed.
+    </p>
+  {/if}
 
   <section class="cards" aria-label="Account">
     {#each data.tariffs.filter((t) => t.direction === 'import') as t (t.tariffCode)}
@@ -106,7 +129,14 @@
       <div class="tile">
         <span class="k">Octoplus</span>
         <span class="v">{data.octoplus.status === 'ENROLLED' ? 'Enrolled' : (data.octoplus.status ?? '–')}</span>
-        <span class="m">{data.octoplus.campaigns.length ? data.octoplus.campaigns.join(', ') : 'No event campaigns'}</span>
+        <span class="m">{octoCampaigns.length ? octoCampaigns.join(', ') : 'No event campaigns'}</span>
+      </div>
+    {/if}
+    {#if data.happy?.joinedCampaign}
+      <div class="tile">
+        <span class="k">Happy Hour tokens</span>
+        <span class="v">{data.happy.tokenBalance}</span>
+        <span class="m">{tokenHours(data.happy.tokenBalance)}</span>
       </div>
     {/if}
   </section>
@@ -243,6 +273,55 @@
     </section>
   {/if}
 
+  {#if data.happy?.joinedCampaign}
+    <section class="card" aria-labelledby="hh-h" id="happy">
+      <h2 id="hh-h">Weekend Happy Hours</h2>
+      <p class="fine first">
+        Everything you import in a Happy Hour is free, so the battery charges too. Book in the Octopus app; bookings are scheduled here
+        automatically.
+      </p>
+      {#if data.happy.booked.length}
+        <ul class="events">
+          {#each data.happy.booked as b (b.code)}
+            <li>
+              <div class="ev"><strong>{dayFmt.format(b.startAt)} {span(b.startAt, b.endAt)}</strong><span class="meta">Booked</span></div>
+              <span class="tag">{STATUS[evStatus(b.code) ?? ''] ?? 'Booked'}</span>
+            </li>
+          {/each}
+        </ul>
+      {/if}
+      {#if data.happy.slots.length}
+        <h3>Open slots</h3>
+        <ul class="events">
+          {#each data.happy.slots as x (x.id)}
+            <li>
+              <div class="ev">
+                <strong>{dayFmt.format(x.startAt)} {span(x.startAt, x.endAt)}</strong>
+                <span class="meta">
+                  {x.full ? 'Full' : `about ${x.freeKwh.toFixed(1)} kWh free${x.pence != null ? ` · ${gbp(x.pence)}` : ''}`} · {x.tokenCost} tokens
+                </span>
+                {#if !x.full}<span class="meta">house {x.loadKwh.toFixed(1)} + battery {x.chargeKwh.toFixed(1)}{x.pvKwh >= 0.05 ? ` − solar ${x.pvKwh.toFixed(1)}` : ''} kWh</span>{/if}
+              </div>
+              {#if x.suggested}<span class="pick">Suggested</span>{/if}
+            </li>
+          {/each}
+        </ul>
+        <p class="fine">
+          Suggested: the best slots your {data.happy.tokenBalance} tokens cover, at most two a day. Estimates use your usual {data.happy.profile
+            .weekendOnly
+            ? 'weekend'
+            : 'daily'} use by hour from {data.happy.profile.source === 'inverter'
+            ? `the inverter (last ${data.happy.profile.days} days)`
+            : data.happy.profile.source === 'meter'
+              ? `smart-meter imports (${data.happy.profile.days} days; battery level guessed until there's inverter history)`
+              : 'a rough default (no history yet)'}: what the house uses that hour, plus what the battery can take from its usual level.
+        </p>
+      {:else}
+        <p class="empty">No open slots right now. Octopus usually announces the weekend’s Happy Hours on Thursday.</p>
+      {/if}
+    </section>
+  {/if}
+
   <section class="card" aria-labelledby="ev-h">
     <h2 id="ev-h">Octoplus events</h2>
     <p class="fine first">New events are added to the schedule automatically as soon as they appear (checked every 30 minutes).</p>
@@ -254,9 +333,11 @@
               <strong>{dayFmt.format(e.startAt)} {span(e.startAt, e.endAt)}</strong>
               <span class="meta">{e.name}{e.participant ? ' · joined' : ''}</span>
               {#if !e.scheduled && e.auto?.result === 'failed'}<span class="meta">Couldn’t add it automatically: {e.auto.message}</span>{/if}
-              {#if !e.scheduled && e.auto && e.auto.result !== 'failed'}<span class="meta">Removed from the schedule</span>{/if}
+              {#if !e.scheduled && !e.gone && e.auto && e.auto.result !== 'failed'}<span class="meta">Removed from the schedule</span>{/if}
             </div>
-            {#if e.scheduled}
+            {#if e.gone}
+              <span class="tag">Cancelled in Octopus</span>
+            {:else if e.scheduled}
               <span class="tag">{STATUS[e.scheduled] ?? e.scheduled}</span>
             {:else if e.addable}
               <form
@@ -527,6 +608,26 @@
     color: var(--text-secondary);
     margin: 10px 0 0;
     line-height: 1.45;
+  }
+  .pick {
+    font-size: 12.5px;
+    font-weight: 600;
+    white-space: nowrap;
+    border: 1px solid var(--text-primary);
+    border-radius: 999px;
+    padding: 2px 9px;
+  }
+  h3 {
+    font-size: 13px;
+    font-weight: 600;
+    margin: 14px 0 0;
+    color: var(--text-secondary);
+  }
+  .why {
+    display: block;
+    font-size: 12.5px;
+    opacity: 0.85;
+    margin-top: 2px;
   }
   .fine.first {
     margin: 4px 0 0;

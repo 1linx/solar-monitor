@@ -1,7 +1,8 @@
 import type Database from 'better-sqlite3';
 import { londonDay, londonHHMM } from '#lib/london.ts';
-import { MAX_EVENT_MIN, MIN_EVENT_MIN, validLength, type EventKind } from '#lib/schedule.ts';
+import { MAX_DAYS_AHEAD, MAX_EVENT_MIN, MIN_EVENT_MIN, validLength, type EventKind } from '#lib/schedule.ts';
 import { pushConfig, sendPush, type PushMessage, type Sender } from './push.ts';
+import type { SessionChange } from './octopus-sessions.ts';
 import { addEvent } from './schedule.ts';
 
 /**
@@ -36,7 +37,7 @@ export interface HandledEvent {
 
 /** Schedule every event not dealt with yet. Events already under way or over are just marked. */
 export function handleNewEvents(db: Database.Database, now = Date.now()): HandledEvent[] {
-  const rows = db.prepare('SELECT code, campaign, name, start_at, end_at FROM octopus_events WHERE handled_at IS NULL ORDER BY start_at').all() as {
+  const rows = db.prepare('SELECT code, campaign, name, start_at, end_at FROM octopus_events WHERE handled_at IS NULL AND gone_at IS NULL ORDER BY start_at').all() as {
     code: string;
     campaign: string;
     name: string;
@@ -55,6 +56,8 @@ export function handleNewEvents(db: Database.Database, now = Date.now()): Handle
       mark.run(now, 'past', null, r.code);
       continue;
     }
+    // Further ahead than the schedule takes: leave it for a later sync.
+    if (r.start_at - now > MAX_DAYS_AHEAD * 86_400_000 - 3_600_000) continue;
     const base = { code: r.code, campaign: r.campaign, name: r.name, startAt: r.start_at, endAt: r.end_at };
     const input = eventToSchedule({ startAt: r.start_at, endAt: r.end_at, campaign: r.campaign });
     let h: HandledEvent;
@@ -78,10 +81,12 @@ export function handleNewEvents(db: Database.Database, now = Date.now()): Handle
   return out;
 }
 
+const CAMPAIGN_TITLE: Record<string, string> = { happy_hour: 'Happy Hour', power_up: 'Power Up', saving_session: 'Saving Session' };
+
 const dayFmt = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/London', weekday: 'short', day: 'numeric', month: 'short' });
 
 function eventTitle(e: { campaign: string; name: string; startAt: number; endAt: number }) {
-  const what = /free/i.test(e.campaign) ? 'Free electricity' : /saving/i.test(e.campaign) ? 'Saving Session' : e.name;
+  const what = CAMPAIGN_TITLE[e.campaign] ?? (/free/i.test(e.campaign) ? 'Free electricity' : /saving/i.test(e.campaign) ? 'Saving Session' : e.name);
   return `${what}: ${dayFmt.format(e.startAt)}, ${londonHHMM(e.startAt)}–${londonHHMM(e.endAt)}`;
 }
 
@@ -94,6 +99,18 @@ export function eventMessage(h: HandledEvent, writesEnabled: boolean): PushMessa
         ? `Already in your schedule, ${h.message}.${off}`
         : `Added to your schedule, ${h.message}.${off}`;
   return { title: eventTitle(h), body, url: h.result === 'failed' ? '/octopus' : '/schedule', tag: `event-${h.code}` };
+}
+
+/** A booking cancelled or moved in the Octopus app. */
+export async function notifyChanges(db: Database.Database, changes: SessionChange[], now = Date.now()) {
+  if (!changes.length || !pushConfig()) return;
+  for (const c of changes) {
+    const body =
+      c.kind === 'cancelled'
+        ? 'Cancelled in the Octopus app, so its charge is off the schedule.'
+        : 'Moved in the Octopus app; the schedule follows it.';
+    await sendPush(db, { title: eventTitle(c), body, url: '/schedule', tag: `event-${c.code}` }, { ttlSeconds: 12 * 3600, now });
+  }
 }
 
 /** One notification per new event. Kept until the event starts (at most a day) if the phone is off. */

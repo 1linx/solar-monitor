@@ -63,7 +63,7 @@ self.addEventListener('push', (event) => {
       body: msg.body ?? '',
       tag: msg.tag,
       icon: '/icons/icon-192.png',
-      badge: '/icons/icon-192.png',
+      badge: '/icons/badge-96.png', // white-on-transparent: Android uses only its shape
       data: { url: msg.url || '/' },
     }),
   );

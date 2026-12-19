@@ -6,14 +6,21 @@
  * /v1/graphql/ with a token from obtainKrakenToken. Everything account-specific (account number, MPANs, meter
  * serials) is discovered from the key at runtime and kept only in the database, never in the repo.
  *
- * Event queries were checked against the live schema in Dec 2026: `savingSessions` (used by older tools)
- * no longer exists; `customerFlexibilityCampaignEvents` with a campaign slug (e.g. free_electricity) does.
+ * Event queries were checked against the live schema in Dec 2026: free electricity sessions come from
+ * `customerFlexibilityCampaignEvents` (campaign slug free_electricity) on the public API; Happy Hours, Power Ups
+ * and Saving Sessions from `savingSessions` on the app backend (octopus-sessions.ts).
  */
 import type Database from 'better-sqlite3';
-import { handleNewEvents, notifyEvents, type HandledEvent } from './octoplus-auto.ts';
+import { notifyNewSlots } from './happy-hours.ts';
+import { handleNewEvents, notifyChanges, notifyEvents, type HandledEvent } from './octoplus-auto.ts';
+import { updateHealth } from './octopus-health.ts';
+import { syncSessions, type SessionChange } from './octopus-sessions.ts';
+import { sendPush } from './push.ts';
 
 const REST = 'https://api.octopus.energy/v1';
 const GRAPHQL = 'https://api.octopus.energy/v1/graphql/';
+/** Octopus's app backend: Saving Sessions, Happy Hours, Power Ups. Undocumented; same token works. */
+export const BACKEND_GRAPHQL = 'https://api.backend.octopus.energy/v1/graphql/';
 const HALF_HOUR = 30 * 60_000;
 const DAY = 86_400_000;
 
@@ -92,7 +99,7 @@ export class OctopusClient {
     return out;
   }
 
-  async gql<T>(query: string, variables: Record<string, unknown> = {}): Promise<T> {
+  async gql<T>(query: string, variables: Record<string, unknown> = {}, backend = false): Promise<T> {
     if (!this.token || Date.now() - this.token.at > 50 * 60_000) {
       const t = await this.post<{ obtainKrakenToken: { token: string } }>(
         'mutation($k: String!) { obtainKrakenToken(input: { APIKey: $k }) { token } }',
@@ -100,11 +107,11 @@ export class OctopusClient {
       );
       this.token = { value: t.obtainKrakenToken.token, at: Date.now() };
     }
-    return this.post<T>(query, variables, this.token.value);
+    return this.post<T>(query, variables, this.token.value, backend ? BACKEND_GRAPHQL : GRAPHQL);
   }
 
-  private async post<T>(query: string, variables: Record<string, unknown>, token?: string): Promise<T> {
-    const r = await this.fetchFn(GRAPHQL, {
+  private async post<T>(query: string, variables: Record<string, unknown>, token?: string, url = GRAPHQL): Promise<T> {
+    const r = await this.fetchFn(url, {
       method: 'POST',
       headers: { 'content-type': 'application/json', ...(token ? { authorization: token } : {}) },
       body: JSON.stringify({ query, variables }),
@@ -123,7 +130,7 @@ export function getState<T>(db: Database.Database, key: string): { value: T; ts:
   const row = db.prepare('SELECT value, ts FROM octopus_state WHERE key = ?').get(key) as { value: string; ts: number } | undefined;
   return row ? { value: JSON.parse(row.value) as T, ts: row.ts } : null;
 }
-function setState(db: Database.Database, key: string, value: unknown, now = Date.now()) {
+export function setState(db: Database.Database, key: string, value: unknown, now = Date.now()) {
   db.prepare('INSERT INTO octopus_state (key, value, ts) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, ts = excluded.ts').run(
     key,
     JSON.stringify(value),
@@ -334,12 +341,16 @@ export async function syncOctopus(db: Database.Database, client: OctopusClient, 
   } catch (e) {
     const error = (e as Error).message;
     setState(db, 'sync', { ok: false, error, at: now }, now);
+    await alert(db, updateHealth(db, { account: error }, now), now);
     return { ok: false, error, halfhours: 0, events: 0, handled: [] };
   }
+  const results: Record<string, string | null> = { account: null };
   const step = async (name: string, fn: () => Promise<unknown>) => {
     try {
       await fn();
+      results[name] = null;
     } catch (e) {
+      results[name] = (e as Error).message;
       errors.push(`${name}: ${(e as Error).message}`);
     }
   };
@@ -348,17 +359,29 @@ export async function syncOctopus(db: Database.Database, client: OctopusClient, 
   priceHalfhours(db, acct);
   await step('tariff', () => syncTariffs(db, client, acct, now));
   await step('events', async () => (events = await syncEvents(db, client, acct, now)));
+  let changes: SessionChange[] = [];
+  await step('sessions', async () => (changes = (await syncSessions(db, client, acct, now)).changes));
   // New events go straight into the schedule, then out as notifications (never fails the sync).
   const handled = handleNewEvents(db, now);
   try {
+    await notifyChanges(db, changes, now);
     await notifyEvents(db, handled, now);
+    if (results.sessions === null) await notifyNewSlots(db, now);
   } catch (e) {
     console.error('push: sending failed:', e);
   }
   await step('balance', () => syncBalance(db, client, acct, now));
+  await alert(db, updateHealth(db, results, now), now);
   const ok = errors.length === 0;
   setState(db, 'sync', { ok, error: errors.join('; ') || null, at: now }, now);
   return { ok, error: errors.join('; ') || undefined, halfhours, events, handled };
+}
+
+async function alert(db: Database.Database, msgs: { title: string; body: string; url?: string; tag?: string }[], now: number) {
+  for (const m of msgs) {
+    console.warn(`octopus: ${m.title}: ${m.body}`);
+    await sendPush(db, m, { ttlSeconds: 12 * 3600, now }).catch((e) => console.error('push: sending failed:', e));
+  }
 }
 
 export { HALF_HOUR };
