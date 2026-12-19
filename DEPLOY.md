@@ -79,6 +79,7 @@ TOTP_SECRET=<from totp-setup>
 SESSION_DAYS=30                             # how long a device stays signed in
 PV1_ARRAY=B                                 # see NOTES.md: PV2 is most likely the 12-panel array
 PV2_ARRAY=A
+OCTOPUS_API_KEY=<optional>                  # Octopus dashboard → Developer settings; powers the Octopus page
 ```
 
 ### Build and run

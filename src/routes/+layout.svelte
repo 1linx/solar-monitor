@@ -19,6 +19,7 @@
     { href: '/schedule', label: 'Schedule', ready: true },
     { href: '/arrays', label: 'Arrays', ready: true },
     { href: '/history', label: 'History', ready: false },
+    { href: '/octopus', label: 'Octopus', ready: true },
   ];
 </script>
 

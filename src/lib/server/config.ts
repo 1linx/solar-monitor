@@ -18,6 +18,7 @@ export const serverConfig = {
   sessionSecret: process.env.SESSION_SECRET?.trim() || null,
   totpSecret: process.env.TOTP_SECRET?.trim().toUpperCase().replace(/\s/g, '') || null,
   sessionDays: Number(process.env.SESSION_DAYS ?? 30),
+  octopusApiKey: process.env.OCTOPUS_API_KEY?.trim() || null,
 };
 
 export function arrayInfo(key: string) {

@@ -16,7 +16,7 @@ export type EventKind = 'free' | 'low';
 
 /** ~6.4 kWh at ~3.4 kW is under 2 h from empty; 2½ h leaves room for the slow top end. */
 export const LOW_USE_LEAD_MIN = 150;
-export const EVENT_LENGTHS = [30, 60, 120] as const;
+export const EVENT_LENGTHS = [30, 60, 120, 180] as const;
 export const MAX_DAYS_AHEAD = 60;
 
 const MIN = 60_000;

@@ -1,10 +1,14 @@
 import { getDb } from './db.ts';
 import { prune, retentionFromEnv, rollup } from './rollup.ts';
+import { serverConfig } from './config.ts';
+import { OctopusClient, syncOctopus } from './octopus.ts';
 
 const ROLLUP_EVERY_MS = 5 * 60_000;
 const PRUNE_EVERY_MS = 60 * 60_000;
 
-const g = globalThis as typeof globalThis & { __solarMaintenance?: boolean };
+const OCTOPUS_EVERY_MS = 30 * 60_000;
+
+const g = globalThis as typeof globalThis & { __solarMaintenance?: boolean; __solarOctopus?: boolean };
 
 /** Start the rollup (every 5 min) and retention (hourly) timers. Safe to call more than once. */
 export function startMaintenance() {
@@ -38,4 +42,28 @@ export function startMaintenance() {
 
   setTimeout(run, 10_000).unref();
   setInterval(run, ROLLUP_EVERY_MS).unref();
+}
+
+/** Sync Octopus (meter data, prices, events) every 30 minutes when OCTOPUS_API_KEY is set. */
+export function startOctopusSync() {
+  if (g.__solarOctopus || !serverConfig.octopusApiKey) return;
+  g.__solarOctopus = true;
+  const client = new OctopusClient(serverConfig.octopusApiKey);
+  let running = false;
+  const run = async () => {
+    if (running) return;
+    running = true;
+    try {
+      const r = await syncOctopus(getDb(), client);
+      if (!r.ok) console.warn(`octopus: sync problem: ${r.error}`);
+      else if (r.halfhours) console.log(`octopus: ${r.halfhours} new half-hour reading(s)`);
+    } catch (e) {
+      console.error('octopus: sync failed:', e);
+    } finally {
+      running = false;
+    }
+  };
+  console.log('octopus: syncing every 30 min');
+  setTimeout(run, 15_000).unref();
+  setInterval(run, OCTOPUS_EVERY_MS).unref();
 }

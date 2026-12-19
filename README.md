@@ -19,6 +19,9 @@ should work for other LuxPower/EG4 models that use the same dongle.
   any day, with the battery level underneath. Days stay available at 5-minute detail for two years.
 - **Array comparison:** the two arrays' output per installed kWp through any day, daily yield over the
   last 30 days, and a check on which PV input each array is wired to.
+- **Octopus:** your tariff, account balance and what electricity cost (bought, standing charge, earned
+  from export) by day and month, from the smart meter; a meter-vs-inverter check; and Octoplus free
+  electricity sessions, each one a tap away from being added to the charge schedule.
 - **Battery detail:** state of charge, cell voltages and temperatures, cycle count, health.
 - **Honest status:** the app says whether data is live, catching up after an outage, or stale, and why
   (collector offline, or inverter unreachable).
@@ -182,6 +185,17 @@ The page also checks that mapping. Arrays at the same tilt in the same place sho
 it says so and gives the settings to change. It also shows when in the day each input's output is
 centred: the earlier one faces further east.
 
+### Octopus
+
+Set `OCTOPUS_API_KEY` (Octopus dashboard → Developer settings) and the website syncs every 30 minutes:
+smart-meter half-hours for import and export, the prices of every tariff you've had in that time,
+your balance and Octoplus status, and events from your flexibility campaigns (free electricity
+sessions). Costs are worked out at the rate in force for each half-hour, VAT included. Your account
+number, MPANs and meter serials are looked up from the key and kept only in the database.
+
+An upcoming free electricity session gets a "Charge for this" button that adds it to the Schedule.
+Smart-meter data reaches Octopus a day or so late, so the Octopus page always trails the Today page.
+
 ### Data retention
 
 The website keeps four levels of detail, so the database stays small while years of history survive:
@@ -210,7 +224,8 @@ shrinking.
 - [x] Grid charge on demand behind `ENABLE_WRITES`: allow-listed registers, a confirmation step and
       a permanent log, queued on the server and picked up by the collector (no inbound connections)
 - [x] Scheduled charges for Octopus free-electricity and low-use hours, run by the collector
-- [ ] Octopus API: pull free-electricity sessions and Agile prices automatically
+- [x] Octopus: meter data and costs, tariffs, balance, free electricity sessions → one-tap scheduling
+- [ ] Add Octopus free electricity sessions to the schedule automatically
 - [ ] Tariff awareness (e.g. Octopus Agile) for cheap-rate charging
 
 ## Credits
