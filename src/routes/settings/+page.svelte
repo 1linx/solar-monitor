@@ -25,8 +25,9 @@
   <h2 id="n-h">Notifications</h2>
   <p class="fine">Turned on per device. You’ll hear when:</p>
   <ul class="list">
-    <li>a new Octoplus event (free electricity, Happy Hour, Power Up, Saving Session) is added to the schedule, or couldn’t be</li>
-    <li>a booking is cancelled or moved in the Octopus app</li>
+    <li>a Saving Session is announced: it’s joined automatically and the battery charged beforehand; then a reminder to use less 15 minutes before it starts</li>
+    <li>a booked Happy Hour, Power Up or free electricity session is added to the schedule, or couldn’t be</li>
+    <li>a booking is cancelled or moved</li>
     <li>a weekend’s Happy Hour slots come out, with the ones worth booking</li>
     <li>the site loses touch with Octopus for more than two hours, and when it’s back</li>
   </ul>

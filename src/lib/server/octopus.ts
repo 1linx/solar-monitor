@@ -12,9 +12,9 @@
  */
 import type Database from 'better-sqlite3';
 import { notifyNewSlots } from './happy-hours.ts';
-import { handleNewEvents, notifyChanges, notifyEvents, type HandledEvent } from './octoplus-auto.ts';
+import { handleNewEvents, notifyChanges, notifyEvents, notifyJoinFailures, type HandledEvent } from './octoplus-auto.ts';
 import { updateHealth } from './octopus-health.ts';
-import { syncSessions, type SessionChange } from './octopus-sessions.ts';
+import { syncSessions, type JoinFailure, type SessionChange } from './octopus-sessions.ts';
 import { sendPush } from './push.ts';
 
 const REST = 'https://api.octopus.energy/v1';
@@ -359,22 +359,69 @@ export async function syncOctopus(db: Database.Database, client: OctopusClient, 
   priceHalfhours(db, acct);
   await step('tariff', () => syncTariffs(db, client, acct, now));
   await step('events', async () => (events = await syncEvents(db, client, acct, now)));
-  let changes: SessionChange[] = [];
-  await step('sessions', async () => (changes = (await syncSessions(db, client, acct, now)).changes));
-  // New events go straight into the schedule, then out as notifications (never fails the sync).
-  const handled = handleNewEvents(db, now);
-  try {
-    await notifyChanges(db, changes, now);
-    await notifyEvents(db, handled, now);
-    if (results.sessions === null) await notifyNewSlots(db, now);
-  } catch (e) {
-    console.error('push: sending failed:', e);
-  }
+  const handled = await octoplusPart(db, client, acct, now, step, results);
   await step('balance', () => syncBalance(db, client, acct, now));
   await alert(db, updateHealth(db, results, now), now);
   const ok = errors.length === 0;
   setState(db, 'sync', { ok, error: errors.join('; ') || null, at: now }, now);
   return { ok, error: errors.join('; ') || undefined, halfhours, events, handled };
+}
+
+type Step = (name: string, fn: () => Promise<unknown>) => Promise<void>;
+
+/**
+ * Saving Sessions, Happy Hours and Power Ups: read (joining new Saving Sessions), schedule anything new,
+ * send notifications. Shared by the full sync and the quick one.
+ */
+async function octoplusPart(db: Database.Database, client: OctopusClient, acct: OctopusAccount, now: number, step: Step, results: Record<string, string | null>) {
+  let changes: SessionChange[] = [];
+  let failures: JoinFailure[] = [];
+  await step('sessions', async () => {
+    const r = await syncSessions(db, client, acct, now);
+    changes = r.changes;
+    failures = r.joinFailures;
+  });
+  // New events go straight into the schedule, then out as notifications (never fails the sync).
+  const handled = handleNewEvents(db, now);
+  try {
+    await notifyChanges(db, changes, now);
+    await notifyJoinFailures(db, failures, now);
+    await notifyEvents(db, handled, now);
+    if (results.sessions === null) await notifyNewSlots(db, now);
+  } catch (e) {
+    console.error('push: sending failed:', e);
+  }
+  for (const h of handled) console.log(`octopus: new event ${h.code}: ${h.result}, ${h.message}`);
+  return handled;
+}
+
+/**
+ * Quick sync, every 10 minutes: only the Octoplus part, because Saving Sessions are often announced on the
+ * day and the battery needs a couple of hours to charge.
+ */
+export async function syncOctoplusQuick(db: Database.Database, client: OctopusClient, now = Date.now()) {
+  const results: Record<string, string | null> = {};
+  let acct = getState<OctopusAccount>(db, 'account')?.value;
+  try {
+    if (!acct) {
+      acct = await discoverAccount(client);
+      setState(db, 'account', acct, now);
+    }
+    results.account = null;
+  } catch (e) {
+    await alert(db, updateHealth(db, { account: (e as Error).message }, now), now);
+    return;
+  }
+  const step: Step = async (name, fn) => {
+    try {
+      await fn();
+      results[name] = null;
+    } catch (e) {
+      results[name] = (e as Error).message;
+    }
+  };
+  await octoplusPart(db, client, acct, now, step, results);
+  await alert(db, updateHealth(db, results, now), now);
 }
 
 async function alert(db: Database.Database, msgs: { title: string; body: string; url?: string; tag?: string }[], now: number) {

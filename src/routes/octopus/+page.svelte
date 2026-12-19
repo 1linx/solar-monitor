@@ -37,6 +37,39 @@
 
   const span = (a: number, b: number) => `${londonHHMM(a)}–${londonHHMM(b)}`;
   const STATUS: Record<string, string> = { scheduled: 'In the schedule', charging: 'Charging now', done: 'Charged', missed: 'Missed' };
+  // Happy Hour selector: suggestions start ticked; nothing is booked until you confirm.
+  let chosen = $state<string[]>([]);
+  let confirmBook = $state(false);
+  let cancelCode = $state<string | null>(null);
+  let busy = $state(false);
+  $effect(() => {
+    chosen = data.happy?.slots.filter((x) => x.suggested).map((x) => x.id) ?? [];
+    confirmBook = false;
+  });
+  const toggle = (id: string) => {
+    chosen = chosen.includes(id) ? chosen.filter((x) => x !== id) : [...chosen, id];
+    confirmBook = false;
+  };
+  let pickCost = $derived(chosen.reduce((a, id) => a + (data.happy?.slots.find((x) => x.id === id)?.tokenCost ?? 0), 0));
+  let pickProblem = $derived.by(() => {
+    if (!data.happy) return null;
+    if (pickCost > data.happy.tokenBalance) return `That needs ${pickCost} tokens; you have ${data.happy.tokenBalance}.`;
+    const days = new Map<string, number>();
+    for (const t of [...data.happy.booked.map((b) => b.startAt), ...chosen.map((id) => data.happy!.slots.find((x) => x.id === id)?.startAt ?? 0)]) {
+      const d = dayFmt.format(t);
+      days.set(d, (days.get(d) ?? 0) + 1);
+    }
+    const over = [...days].find(([, n]) => n > 2);
+    return over ? `Octopus allows two Happy Hours a day (${over[0]} has ${over[1]}).` : null;
+  });
+  const busyEnhance = () => {
+    busy = true;
+    return async ({ update }: { update: () => Promise<void> }) => {
+      await update();
+      busy = false;
+      cancelCode = null;
+    };
+  };
   const tokenHours = (n: number) => {
     const h = Math.floor(n / 2);
     return `enough for ${h} Happy Hour${h === 1 ? '' : 's'} · use by 14 Feb`;
@@ -276,15 +309,25 @@
     <section class="card" aria-labelledby="hh-h" id="happy">
       <h2 id="hh-h">Weekend Happy Hours</h2>
       <p class="fine first">
-        Everything you import in a Happy Hour is free, so the battery charges too. Book in the Octopus app; bookings are scheduled here
-        automatically.
+        Everything you import in a Happy Hour is free, and booked ones charge the battery too. Pick slots here (suggestions are ticked) or
+        book in the Octopus app; either way the charge is scheduled.
       </p>
       {#if data.happy.booked.length}
+        <h3>Booked</h3>
         <ul class="events">
           {#each data.happy.booked as b (b.code)}
             <li>
-              <div class="ev"><strong>{dayFmt.format(b.startAt)} {span(b.startAt, b.endAt)}</strong><span class="meta">Booked</span></div>
-              <span class="tag">{STATUS[evStatus(b.code) ?? ''] ?? 'Booked'}</span>
+              <div class="ev"><strong>{dayFmt.format(b.startAt)} {span(b.startAt, b.endAt)}</strong><span class="meta">{STATUS[evStatus(b.code) ?? ''] ?? 'Booked'}</span></div>
+              {#if cancelCode === b.code}
+                <form method="POST" action="?/cancelHappy" class="confirm" use:enhance={busyEnhance}>
+                  <input type="hidden" name="code" value={b.code} />
+                  <span class="meta">Cancel this booking?</span>
+                  <button class="primary small" disabled={busy}>Yes, cancel</button>
+                  <button type="button" class="ghost small" onclick={() => (cancelCode = null)}>Keep</button>
+                </form>
+              {:else if b.startAt > data.now}
+                <button class="ghost small" onclick={() => (cancelCode = b.code)}>Cancel…</button>
+              {/if}
             </li>
           {/each}
         </ul>
@@ -294,17 +337,36 @@
         <ul class="events">
           {#each data.happy.slots as x (x.id)}
             <li>
-              <div class="ev">
-                <strong>{dayFmt.format(x.startAt)} {span(x.startAt, x.endAt)}</strong>
-                <span class="meta">
-                  {x.full ? 'Full' : `about ${x.freeKwh.toFixed(1)} kWh free${x.pence != null ? ` · ${gbp(x.pence)}` : ''}`} · {x.tokenCost} tokens
+              <label class="slot" class:off={x.full}>
+                <input type="checkbox" checked={chosen.includes(x.id)} disabled={x.full || busy} onchange={() => toggle(x.id)} />
+                <span class="ev">
+                  <strong>{dayFmt.format(x.startAt)} {span(x.startAt, x.endAt)}</strong>
+                  <span class="meta">
+                    {x.full ? 'Full' : `about ${x.freeKwh.toFixed(1)} kWh free${x.pence != null ? ` · ${gbp(x.pence)}` : ''}`} · {x.tokenCost} tokens
+                  </span>
+                  {#if !x.full}<span class="meta">house {x.loadKwh.toFixed(1)} + battery {x.chargeKwh.toFixed(1)}{x.pvKwh >= 0.05 ? ` − solar ${x.pvKwh.toFixed(1)}` : ''} kWh</span>{/if}
                 </span>
-                {#if !x.full}<span class="meta">house {x.loadKwh.toFixed(1)} + battery {x.chargeKwh.toFixed(1)}{x.pvKwh >= 0.05 ? ` − solar ${x.pvKwh.toFixed(1)}` : ''} kWh</span>{/if}
-              </div>
+              </label>
               {#if x.suggested}<span class="pick">Suggested</span>{/if}
             </li>
           {/each}
         </ul>
+        <div class="bookbar">
+          <span class="meta" class:bad={!!pickProblem}>
+            {pickProblem ?? `${chosen.length} chosen · ${pickCost} of ${data.happy.tokenBalance} tokens`}
+          </span>
+          {#if confirmBook}
+            <form method="POST" action="?/book" class="confirm" use:enhance={busyEnhance}>
+              {#each chosen as id (id)}<input type="hidden" name="slot" value={id} />{/each}
+              <span class="meta">Book {chosen.length} Happy Hour{chosen.length === 1 ? '' : 's'} for {pickCost} tokens?</span>
+              <button class="primary small" disabled={busy}>{busy ? 'Booking…' : 'Book'}</button>
+              <button type="button" class="ghost small" onclick={() => (confirmBook = false)}>Back</button>
+            </form>
+          {:else}
+            <button class="primary small" disabled={!chosen.length || !!pickProblem || busy} onclick={() => (confirmBook = true)}>Book…</button>
+          {/if}
+        </div>
+        {#if form && 'bookedCount' in form}<p class="fine" role="status">Booked {form.bookedCount}. The battery charge is in the schedule.</p>{/if}
         <p class="fine">
           Suggested: the best slots your {data.happy.tokenBalance} tokens cover, at most two a day. Estimates use your usual {data.happy.profile
             .weekendOnly
@@ -607,6 +669,40 @@
     color: var(--text-secondary);
     margin: 10px 0 0;
     line-height: 1.45;
+  }
+  .slot {
+    display: flex;
+    gap: 12px;
+    align-items: flex-start;
+    cursor: pointer;
+  }
+  .slot.off {
+    cursor: default;
+    opacity: 0.6;
+  }
+  .slot input {
+    width: 20px;
+    height: 20px;
+    margin: 2px 0 0;
+    accent-color: var(--text-primary);
+  }
+  .bookbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    padding-top: 12px;
+    border-top: 1px solid var(--border);
+  }
+  .confirm {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .bad::before {
+    content: '▲ ';
   }
   .pick {
     font-size: 12.5px;

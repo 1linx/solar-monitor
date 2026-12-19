@@ -2,7 +2,7 @@ import type Database from 'better-sqlite3';
 import { londonDay, londonHHMM } from '#lib/london.ts';
 import { MAX_DAYS_AHEAD, MAX_EVENT_MIN, MIN_EVENT_MIN, validLength, type EventKind } from '#lib/schedule.ts';
 import { pushConfig, sendPush, type PushMessage, type Sender } from './push.ts';
-import type { SessionChange } from './octopus-sessions.ts';
+import type { JoinFailure, SessionChange } from './octopus-sessions.ts';
 import { addEvent } from './schedule.ts';
 
 /**
@@ -33,16 +33,21 @@ export interface HandledEvent {
   endAt: number;
   result: 'scheduled' | 'already' | 'failed';
   message: string;
+  /** Joined automatically by this site (Saving Sessions). */
+  autoJoined?: boolean;
 }
 
 /** Schedule every event not dealt with yet. Events already under way or over are just marked. */
 export function handleNewEvents(db: Database.Database, now = Date.now()): HandledEvent[] {
-  const rows = db.prepare('SELECT code, campaign, name, start_at, end_at FROM octopus_events WHERE handled_at IS NULL AND gone_at IS NULL ORDER BY start_at').all() as {
+  const rows = db
+    .prepare('SELECT code, campaign, name, start_at, end_at, auto_joined FROM octopus_events WHERE handled_at IS NULL AND gone_at IS NULL ORDER BY start_at')
+    .all() as {
     code: string;
     campaign: string;
     name: string;
     start_at: number;
     end_at: number;
+    auto_joined: number;
   }[];
   const mark = db.prepare('UPDATE octopus_events SET handled_at = ?, auto_result = ?, auto_message = ? WHERE code = ?');
   const existing = db.prepare(
@@ -58,7 +63,7 @@ export function handleNewEvents(db: Database.Database, now = Date.now()): Handle
     }
     // Further ahead than the schedule takes: leave it for a later sync.
     if (r.start_at - now > MAX_DAYS_AHEAD * 86_400_000 - 3_600_000) continue;
-    const base = { code: r.code, campaign: r.campaign, name: r.name, startAt: r.start_at, endAt: r.end_at };
+    const base = { code: r.code, campaign: r.campaign, name: r.name, startAt: r.start_at, endAt: r.end_at, autoJoined: !!r.auto_joined };
     const input = eventToSchedule({ startAt: r.start_at, endAt: r.end_at, campaign: r.campaign });
     let h: HandledEvent;
     const have = existing.get(input.kind, r.start_at, r.end_at) as { charge_start: number; charge_end: number } | undefined;
@@ -92,6 +97,17 @@ function eventTitle(e: { campaign: string; name: string; startAt: number; endAt:
 
 export function eventMessage(h: HandledEvent, writesEnabled: boolean): PushMessage {
   const off = writesEnabled ? '' : ' Control is switched off on the collector, so it won’t run until that’s on.';
+  if (eventKind(h.campaign) === 'low') {
+    // Saving Session: the point is to use less, so say so first.
+    const joined = h.autoJoined ? 'Joined automatically. ' : '';
+    const charge = h.result === 'failed' ? `Couldn’t schedule a charge first: ${h.message}` : `Battery ${h.message} so the house can run on it.${off}`;
+    return {
+      title: eventTitle(h),
+      body: `${joined}Use as little power as you can ${londonHHMM(h.startAt)}–${londonHHMM(h.endAt)}. ${charge}`,
+      url: h.result === 'failed' ? '/octopus' : '/schedule',
+      tag: `event-${h.code}`,
+    };
+  }
   const body =
     h.result === 'failed'
       ? `Couldn’t add it to the schedule: ${h.message} Open the Octopus tab to sort it out.`
@@ -107,10 +123,54 @@ export async function notifyChanges(db: Database.Database, changes: SessionChang
   for (const c of changes) {
     const body =
       c.kind === 'cancelled'
-        ? 'Cancelled in the Octopus app, so its charge is off the schedule.'
-        : 'Moved in the Octopus app; the schedule follows it.';
+        ? 'Booking cancelled, so its charge is off the schedule.'
+        : 'Moved by Octopus; the schedule follows it.';
     await sendPush(db, { title: eventTitle(c), body, url: '/schedule', tag: `event-${c.code}` }, { ttlSeconds: 12 * 3600, now });
   }
+}
+
+/** A Saving Session this site couldn't join (told once, on the first failure). */
+export async function notifyJoinFailures(db: Database.Database, failures: JoinFailure[], now = Date.now()) {
+  if (!pushConfig()) return;
+  for (const f of failures.filter((x) => x.first))
+    await sendPush(
+      db,
+      {
+        title: eventTitle({ campaign: 'saving_session', name: 'Saving Session', startAt: f.startAt, endAt: f.endAt }),
+        body: `Couldn’t join it automatically (${f.error}); it’ll try twice more. You can join in the Octopus app, and the charge will follow.`,
+        url: '/octopus',
+        tag: `join-${f.id}`,
+      },
+      { ttlSeconds: Math.max(60, Math.round((f.startAt - now) / 1000)), now },
+    );
+}
+
+export const REMIND_BEFORE = 15 * 60_000;
+
+/** Shortly before a Saving Session: a reminder to use less, with the battery level. Once per session. */
+export async function remindSessions(db: Database.Database, now = Date.now()) {
+  const due = db
+    .prepare(
+      "SELECT code, campaign, name, start_at, end_at FROM octopus_events WHERE campaign = 'saving_session' AND gone_at IS NULL AND reminded_at IS NULL AND start_at > ? AND start_at <= ?",
+    )
+    .all(now, now + REMIND_BEFORE) as { code: string; campaign: string; name: string; start_at: number; end_at: number }[];
+  if (!due.length) return 0;
+  const soc = db.prepare('SELECT soc FROM readings WHERE ts > ? ORDER BY ts DESC LIMIT 1').pluck().get(now - 15 * 60_000) as number | undefined;
+  for (const d of due) {
+    db.prepare('UPDATE octopus_events SET reminded_at = ? WHERE code = ?').run(now, d.code);
+    if (!pushConfig()) continue;
+    await sendPush(
+      db,
+      {
+        title: `Saving Session at ${londonHHMM(d.start_at)}`,
+        body: `Use as little power as you can until ${londonHHMM(d.end_at)}.${soc != null ? ` Battery ${Math.round(soc)}%.` : ''}`,
+        url: '/',
+        tag: `remind-${d.code}`,
+      },
+      { ttlSeconds: Math.max(60, Math.round((d.end_at - now) / 1000)), now },
+    );
+  }
+  return due.length;
 }
 
 /** One notification per new event. Kept until the event starts (at most a day) if the phone is off. */

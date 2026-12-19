@@ -1,13 +1,15 @@
 import { getDb } from './db.ts';
 import { prune, retentionFromEnv, rollup } from './rollup.ts';
 import { serverConfig } from './config.ts';
-import { OctopusClient, syncOctopus } from './octopus.ts';
+import { remindSessions } from './octoplus-auto.ts';
+import { OctopusClient, syncOctoplusQuick, syncOctopus } from './octopus.ts';
 
 const ROLLUP_EVERY_MS = 5 * 60_000;
 const PRUNE_EVERY_MS = 60 * 60_000;
 
 const OCTOPUS_EVERY_MS = 30 * 60_000;
 
+const QUICK_EVERY_MS = 10 * 60_000;
 const g = globalThis as typeof globalThis & { __solarMaintenance?: boolean; __solarOctopus?: boolean };
 
 /** Start the rollup (every 5 min) and retention (hourly) timers. Safe to call more than once. */
@@ -57,14 +59,28 @@ export function startOctopusSync() {
       const r = await syncOctopus(getDb(), client);
       if (!r.ok) console.warn(`octopus: sync problem: ${r.error}`);
       else if (r.halfhours) console.log(`octopus: ${r.halfhours} new half-hour reading(s)`);
-      for (const h of r.handled) console.log(`octopus: new event ${h.code}: ${h.result}, ${h.message}`);
     } catch (e) {
       console.error('octopus: sync failed:', e);
     } finally {
       running = false;
     }
   };
-  console.log('octopus: syncing every 30 min');
+  // Saving Sessions are often announced on the day: check those every 10 minutes between full syncs.
+  const quick = async () => {
+    if (running) return;
+    running = true;
+    try {
+      await syncOctoplusQuick(getDb(), client);
+    } catch (e) {
+      console.error('octopus: quick sync failed:', e);
+    } finally {
+      running = false;
+    }
+  };
+  const remind = () => remindSessions(getDb()).catch((e) => console.error('octopus: reminder failed:', e));
+  console.log('octopus: full sync every 30 min, Octoplus sessions every 10 min');
   setTimeout(run, 15_000).unref();
   setInterval(run, OCTOPUS_EVERY_MS).unref();
+  setTimeout(() => setInterval(quick, QUICK_EVERY_MS).unref(), 5 * 60_000).unref();
+  setInterval(remind, 60_000).unref();
 }

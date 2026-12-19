@@ -200,7 +200,11 @@ Happy Hours, Power Ups and Saving Sessions come from Octopus's app backend
 Every response is checked field by field, and if reading any source that feeds the schedule fails for
 two hours, the page shows a warning and a notification says so (and again when it recovers).
 
-Every new event you're signed up or booked for is added to the Schedule automatically the first time a
+**Saving Sessions** (use less power, usually announced on the day) are checked every 10 minutes and joined
+automatically for your region. The battery charges in the 2½ hours before (straight away at short
+notice), and a reminder to use less arrives 15 minutes before each one.
+
+Every event you're signed up or booked for is added to the Schedule automatically the first time a
 sync sees it: free electricity sessions, Happy Hours and Power Ups charge during the hour, Saving Sessions
 charge in the hours before. A booking cancelled or moved in the Octopus app comes off or moves in the
 schedule too. Each event is handled once, so removing one from the Schedule is respected. If one can't
@@ -209,7 +213,9 @@ be added (it overlaps another, say), the Octopus page says why and offers a butt
 **Weekend Happy Hours:** the Octopus page lists open slots with an estimate of the free energy each is
 worth (the house's usual use that hour, plus what the battery can take from its usual level, less
 solar), and suggests the best ones your tokens cover. When a new weekend's slots appear you get a
-notification with the suggestions. Booking stays in the Octopus app.
+notification with the suggestions. Happy Hours are never booked automatically: tick the slots you want
+(suggestions start ticked) and confirm, or book in the Octopus app. Bookings can be cancelled from the
+page too.
 
 Smart-meter data reaches Octopus a day or so late, so the Octopus page always trails the Today page.
 

@@ -195,3 +195,130 @@ describe('suggesting Happy Hours', () => {
     expect(by['20']!.suggested).toBe(true); // still worth it: the house's own use is free
   });
 });
+
+// ---- actions: joining Saving Sessions, booking and cancelling Happy Hours ----
+
+import { remindSessions, eventMessage } from '../src/lib/server/octoplus-auto.ts';
+import { autoJoin, bookHappyHours, cancelHappyHour, joinable, syncSessions } from '../src/lib/server/octopus-sessions.ts';
+import type { OctopusAccount, OctopusClient } from '../src/lib/server/octopus.ts';
+
+const ACCT = { number: 'A-TEST0001', points: [] } as OctopusAccount;
+
+/** A fake Octopus backend: serves sessions, records mutations, can be told to fail. */
+function fakeOctopus(events: Ev[], joinedIds: number[], opts: { failJoin?: boolean; tokens?: number } = {}) {
+  const joined = new Set(joinedIds);
+  const calls: { m: string; code: string }[] = [];
+  const client = {
+    async gql(q: string, v: { c?: string }) {
+      const m = /joinSavingSessionsEvent|bookSavingSessionsWeekendHappyHourEvent|cancelSavingSessionsWeekendHappyHourBooking/.exec(q)?.[0];
+      if (!m) return response(events, [...joined], opts.tokens ?? 9);
+      calls.push({ m, code: v.c! });
+      const id = Number(v.c!.replace('EVENT_', ''));
+      if (m === 'joinSavingSessionsEvent') {
+        if (opts.failJoin) throw new Error('Octopus GraphQL: Event is not joinable');
+        joined.add(id);
+      }
+      if (m === 'bookSavingSessionsWeekendHappyHourEvent') joined.add(id);
+      if (m === 'cancelSavingSessionsWeekendHappyHourBooking') joined.delete(id);
+      return {};
+    },
+  } as unknown as OctopusClient;
+  return { client, calls };
+}
+
+describe('Saving Sessions: joined automatically', () => {
+  const today = (id: number, time: string): Ev => ({ id, type: 'TURN_DOWN', day: '2026-12-18', time });
+
+  it('only joins sessions for this region that are still ahead', () => {
+    const r = response([today(1, '17:00'), today(2, '18:00'), today(3, '12:05')], []);
+    r.savingSessions.events[0]!.targetRegion = [{ regionId: 3 }] as never;
+    r.savingSessions.events[1]!.targetRegion = [{ regionId: 7 }] as never;
+    expect(joinable(parseSessions(r), NOW).map((e) => e.id)).toEqual(['1']); // 2: other region; 3: too soon
+  });
+
+  it('joins a new session, charges before it, and says to use less', async () => {
+    const { client, calls } = fakeOctopus([today(5, '17:00')], []);
+    const r = await syncSessions(db, client, ACCT, NOW);
+    expect(r.autoJoined).toEqual(['5']);
+    expect(calls).toEqual([{ m: 'joinSavingSessionsEvent', code: 'EVENT_5' }]);
+    const h = handleNewEvents(db, NOW);
+    expect(h).toEqual([expect.objectContaining({ name: 'Saving Session', result: 'scheduled', message: 'charging 14:30–16:59', autoJoined: true })]);
+    expect(sched().map((s) => s.kind)).toEqual(['low']);
+    expect(eventMessage(h[0]!, true)).toEqual({
+      title: 'Saving Session: Fri 18 Dec, 17:00–18:00',
+      body: 'Joined automatically. Use as little power as you can 17:00–18:00. Battery charging 14:30–16:59 so the house can run on it.',
+      url: '/schedule',
+      tag: 'event-ss-5',
+    });
+  });
+
+  it('short notice: the charge starts straight away', async () => {
+    const { client } = fakeOctopus([today(6, '13:00')], []);
+    await syncSessions(db, client, ACCT, NOW);
+    expect(handleNewEvents(db, NOW)[0]).toMatchObject({ result: 'scheduled', message: expect.stringContaining('starts straight away') });
+  });
+
+  it('a failed join is tried three times, 30 minutes apart, and reported once', async () => {
+    const { client, calls } = fakeOctopus([today(7, '20:00')], [], { failJoin: true });
+    const p = () => parseSessions(response([today(7, '20:00')], []));
+    const first = await autoJoin(db, client, ACCT, p(), NOW);
+    expect(first.failed).toEqual([expect.objectContaining({ id: '7', first: true, error: 'Octopus GraphQL: Event is not joinable' })]);
+    expect((await autoJoin(db, client, ACCT, p(), NOW + 10 * 60_000)).failed).toEqual([]); // too soon to retry
+    expect((await autoJoin(db, client, ACCT, p(), NOW + 31 * 60_000)).failed[0]!.first).toBe(false);
+    await autoJoin(db, client, ACCT, p(), NOW + 62 * 60_000);
+    await autoJoin(db, client, ACCT, p(), NOW + 93 * 60_000);
+    expect(calls).toHaveLength(3);
+  });
+
+  it('reminds once, 15 minutes before, with the battery level', async () => {
+    const { client } = fakeOctopus([today(8, '17:00')], [8]);
+    await syncSessions(db, client, ACCT, NOW);
+    const start = londonTime('2026-12-18', '17:00');
+    expect(await remindSessions(db, start - 20 * 60_000)).toBe(0);
+    expect(await remindSessions(db, start - 14 * 60_000)).toBe(1);
+    expect(await remindSessions(db, start - 10 * 60_000)).toBe(0);
+  });
+});
+
+describe('Happy Hours: booked from the selector', () => {
+  const slots: Ev[] = [
+    { id: 30, type: 'WEEKEND_HAPPY_HOUR', day: '2026-12-20', time: '09:00' },
+    { id: 31, type: 'WEEKEND_HAPPY_HOUR', day: '2026-12-20', time: '10:00' },
+    { id: 32, type: 'WEEKEND_HAPPY_HOUR', day: '2026-12-20', time: '13:00' },
+  ];
+
+  it('books the chosen slots; the charge follows', async () => {
+    const { client, calls } = fakeOctopus(slots, []);
+    await syncSessions(db, client, ACCT, NOW);
+    expect(await bookHappyHours(db, client, ACCT, ['30', '32'], NOW)).toEqual({ booked: ['30', '32'], failed: [] });
+    expect(calls.map((c) => c.code)).toEqual(['EVENT_30', 'EVENT_32']);
+    await syncSessions(db, client, ACCT, NOW);
+    expect(handleNewEvents(db, NOW).map((h) => [h.name, h.result])).toEqual([
+      ['Happy Hour', 'scheduled'],
+      ['Happy Hour', 'scheduled'],
+    ]);
+  });
+
+  it('refuses more than two a day, more than the tokens, or a slot that has gone', async () => {
+    const { client, calls } = fakeOctopus(slots, [], { tokens: 4 });
+    await syncSessions(db, client, ACCT, NOW);
+    expect(await bookHappyHours(db, client, ACCT, ['30', '31', '32'], NOW)).toEqual({ error: 'That needs 6 tokens; you have 4.' });
+    const rich = fakeOctopus(slots, [30, 31]);
+    await syncSessions(db, rich.client, ACCT, NOW);
+    expect(await bookHappyHours(db, rich.client, ACCT, ['32'], NOW)).toEqual({ error: 'Octopus allows at most 2 Happy Hours a day.' });
+    expect(await bookHappyHours(db, rich.client, ACCT, ['99'], NOW)).toMatchObject({ error: expect.stringContaining('no longer open') });
+    expect(calls).toEqual([]);
+  });
+
+  it('cancels a booking with Octopus’s event code, and the charge comes off', async () => {
+    const { client, calls } = fakeOctopus(slots, [30]);
+    await syncSessions(db, client, ACCT, NOW);
+    handleNewEvents(db, NOW);
+    expect(await cancelHappyHour(db, client, ACCT, 'ss-30', NOW)).toEqual({ ok: true });
+    expect(calls).toEqual([{ m: 'cancelSavingSessionsWeekendHappyHourBooking', code: 'EVENT_30' }]);
+    const r = await syncSessions(db, client, ACCT, NOW);
+    expect(r.changes.map((c) => c.kind)).toEqual(['cancelled']);
+    expect(sched().map((s) => s.status)).toEqual(['cancelled']);
+  });
+});
+

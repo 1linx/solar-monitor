@@ -1,6 +1,7 @@
 import type Database from 'better-sqlite3';
 import type { OctopusAccount, OctopusClient } from './octopus.ts';
-import { setState } from './octopus.ts';
+import { londonDay } from '#lib/london.ts';
+import { getState, setState } from './octopus.ts';
 import { cancelEvent } from './schedule.ts';
 
 /**
@@ -26,6 +27,7 @@ export const SESSION_CAMPAIGNS: Record<string, { campaign: string; name: string 
   TURN_DOWN: { campaign: 'saving_session', name: 'Saving Session' },
 };
 const OUR_CAMPAIGNS = Object.values(SESSION_CAMPAIGNS).map((c) => c.campaign);
+export const MAX_HAPPY_PER_DAY = 2;
 
 export interface HappySlot {
   id: string;
@@ -77,7 +79,7 @@ export interface ParsedSessions {
   joinedCampaign: boolean;
   tokenBalance: number;
   region: string | null;
-  events: { id: string; code: string; startAt: number; endAt: number; type: string; capacity: string | null; tokenCost: number | null }[];
+  events: { id: string; code: string; startAt: number; endAt: number; type: string; capacity: string | null; tokenCost: number | null; regions: string[] }[];
   joined: { id: string; startAt: number; endAt: number; type: string }[];
 }
 
@@ -96,6 +98,7 @@ export function parseSessions(data: unknown): ParsedSessions {
       type: str(e.eventType, 'eventType'),
       capacity: typeof e.capacityStatus === 'string' ? e.capacityStatus : null,
       tokenCost: e.tokenCost == null ? null : int(e.tokenCost, 'tokenCost'),
+      regions: e.targetRegion == null ? [] : arr(e.targetRegion, 'targetRegion').map((r) => str((r as { regionId?: unknown } | null)?.regionId, 'regionId')),
     };
   });
   const acc = obj(ss.account, 'account');
@@ -123,15 +126,21 @@ const KEEP_PAST = 30 * 86_400_000;
  * and the Happy Hour slots still open. A future booking that disappears was cancelled in the Octopus app:
  * its automatic charge comes off the schedule. A booking whose time changed is scheduled again.
  */
-export function applySessions(db: Database.Database, p: ParsedSessions, now = Date.now()): { joined: number; changes: SessionChange[] } {
+export function applySessions(
+  db: Database.Database,
+  p: ParsedSessions,
+  now = Date.now(),
+  autoJoined: ReadonlySet<string> = new Set(),
+): { joined: number; changes: SessionChange[] } {
   const byId = new Map(p.events.map((e) => [e.id, e]));
   const unknown = new Set<string>();
   const changes: SessionChange[] = [];
   const getRow = db.prepare('SELECT start_at, end_at, auto_result, gone_at, handled_at FROM octopus_events WHERE code = ?');
   const insert = db.prepare(
-    `INSERT INTO octopus_events (code, campaign, name, start_at, end_at, participant, updated_at) VALUES (?, ?, ?, ?, ?, 1, ?)
+    `INSERT INTO octopus_events (code, campaign, name, start_at, end_at, participant, updated_at, ext_code, auto_joined) VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?)
      ON CONFLICT(code) DO UPDATE SET campaign = excluded.campaign, name = excluded.name, start_at = excluded.start_at, end_at = excluded.end_at,
-       participant = 1, updated_at = excluded.updated_at`,
+       participant = 1, updated_at = excluded.updated_at, ext_code = coalesce(excluded.ext_code, ext_code),
+       auto_joined = max(auto_joined, excluded.auto_joined)`,
   );
   const findSched = db.prepare("SELECT id FROM schedule WHERE kind = ? AND event_start = ? AND event_end = ? AND status = 'scheduled' ORDER BY id DESC LIMIT 1");
   const kindOf = (campaign: string) => (campaign === 'saving_session' ? 'low' : 'free');
@@ -156,7 +165,7 @@ export function applySessions(db: Database.Database, p: ParsedSessions, now = Da
       const startAt = ev?.startAt ?? j.startAt;
       const endAt = ev?.endAt ?? j.endAt;
       const old = getRow.get(code) as { start_at: number; end_at: number; auto_result: string | null; gone_at: number | null; handled_at: number | null } | undefined;
-      insert.run(code, c.campaign, c.name, startAt, endAt, now);
+      insert.run(code, c.campaign, c.name, startAt, endAt, now, ev?.code ?? null, autoJoined.has(j.id) ? 1 : 0);
       joined++;
       if (!old) continue;
       const moved = old.start_at !== startAt || old.end_at !== endAt;
@@ -191,7 +200,129 @@ export function applySessions(db: Database.Database, p: ParsedSessions, now = Da
   return { joined, changes };
 }
 
+// ---- actions on the account ----
+
+const JOIN = 'mutation($a: String!, $c: String!) { joinSavingSessionsEvent(input: { accountNumber: $a, eventCode: $c }) { joinedEventCodes } }';
+const BOOK = 'mutation($a: String!, $c: String!) { bookSavingSessionsWeekendHappyHourEvent(input: { accountNumber: $a, eventCode: $c }) { bookedEvent { eventId } } }';
+const CANCEL = 'mutation($a: String!, $c: String!) { cancelSavingSessionsWeekendHappyHourBooking(input: { accountNumber: $a, eventCode: $c }) { accountNumber } }';
+
+/** Joining needs a little notice; after 3 failures (30 minutes apart) it's left to the Octopus app. */
+const JOIN_LEAD = 10 * 60_000;
+const JOIN_RETRY = 30 * 60_000;
+const JOIN_TRIES = 3;
+type JoinLog = Record<string, { at: number; tries: number; ok: boolean; error: string | null }>;
+
+export interface JoinFailure {
+  id: string;
+  startAt: number;
+  endAt: number;
+  error: string;
+  first: boolean;
+}
+
+/** Saving Sessions for this account's region that it hasn't joined yet, still joinable. */
+export function joinable(p: ParsedSessions, now = Date.now()) {
+  const joined = new Set(p.joined.map((j) => j.id));
+  return p.events.filter(
+    (e) =>
+      e.type === 'TURN_DOWN' &&
+      !joined.has(e.id) &&
+      e.startAt > now + JOIN_LEAD &&
+      (e.regions.length === 0 || (p.region != null && e.regions.includes(p.region))),
+  );
+}
+
+/** Join every new Saving Session automatically. Returns the ids joined and the ones that failed. */
+export async function autoJoin(db: Database.Database, client: OctopusClient, acct: OctopusAccount, p: ParsedSessions, now = Date.now()) {
+  const log: JoinLog = getState<JoinLog>(db, 'session_joins')?.value ?? {};
+  const joined: string[] = [];
+  const failed: JoinFailure[] = [];
+  for (const e of joinable(p, now)) {
+    const prev = log[e.id];
+    if (prev?.ok || (prev && (prev.tries >= JOIN_TRIES || now - prev.at < JOIN_RETRY))) continue;
+    try {
+      await client.gql(JOIN, { a: acct.number, c: e.code }, true);
+      log[e.id] = { at: now, tries: (prev?.tries ?? 0) + 1, ok: true, error: null };
+      joined.push(e.id);
+    } catch (err) {
+      const error = (err as Error).message;
+      log[e.id] = { at: now, tries: (prev?.tries ?? 0) + 1, ok: false, error };
+      failed.push({ id: e.id, startAt: e.startAt, endAt: e.endAt, error, first: !prev });
+    }
+  }
+  // Forget entries for events long gone.
+  const ids = new Set(p.events.map((e) => e.id));
+  for (const k of Object.keys(log)) if (!ids.has(k) && now - log[k]!.at > 7 * 86_400_000) delete log[k];
+  setState(db, 'session_joins', log, now);
+  return { joined, failed };
+}
+
+export async function fetchSessions(client: OctopusClient, acct: OctopusAccount) {
+  return parseSessions(await client.gql<unknown>(SESSIONS_QUERY, { a: acct.number }, true));
+}
+
+/** Read sessions, join new Saving Sessions, store everything. */
 export async function syncSessions(db: Database.Database, client: OctopusClient, acct: OctopusAccount, now = Date.now()) {
-  const data = await client.gql<unknown>(SESSIONS_QUERY, { a: acct.number }, true);
-  return applySessions(db, parseSessions(data), now);
+  let p = await fetchSessions(client, acct);
+  const { joined, failed } = await autoJoin(db, client, acct, p, now);
+  if (joined.length) p = await fetchSessions(client, acct);
+  // Joined but not yet listed back (the API can lag): treat as joined so the charge isn't late.
+  const listed = new Set(p.joined.map((j) => j.id));
+  for (const id of joined) {
+    const e = p.events.find((x) => x.id === id);
+    if (e && !listed.has(id)) p.joined.push({ id, startAt: e.startAt, endAt: e.endAt, type: e.type });
+  }
+  const r = applySessions(db, p, now, new Set(joined));
+  return { ...r, autoJoined: joined, joinFailures: failed };
+}
+
+export interface BookResult {
+  booked: string[];
+  failed: { id: string; error: string }[];
+}
+
+/**
+ * Book Happy Hour slots (ids from the open slots). Checked again here: still open, at most two a day
+ * counting existing bookings, and within the token balance.
+ */
+export async function bookHappyHours(db: Database.Database, client: OctopusClient, acct: OctopusAccount, ids: string[], now = Date.now()): Promise<BookResult | { error: string }> {
+  const st = getState<SessionsState>(db, 'sessions')?.value;
+  if (!st) return { error: 'Happy Hours haven’t been read from Octopus yet.' };
+  const chosen = [...new Set(ids)].map((id) => st.slots.find((x) => x.id === id));
+  if (!chosen.length) return { error: 'Choose at least one slot.' };
+  if (chosen.some((x) => !x || x.startAt <= now)) return { error: 'One of those slots is no longer open. Sync and try again.' };
+  const slots = chosen as HappySlot[];
+  const cost = slots.reduce((a, x) => a + x.tokenCost, 0);
+  if (cost > st.tokenBalance) return { error: `That needs ${cost} tokens; you have ${st.tokenBalance}.` };
+  const booked = db.prepare("SELECT start_at FROM octopus_events WHERE campaign = 'happy_hour' AND gone_at IS NULL AND end_at > ?").pluck().all(now) as number[];
+  const perDay = new Map<string, number>();
+  for (const t of [...booked, ...slots.map((x) => x.startAt)]) perDay.set(londonDay(t), (perDay.get(londonDay(t)) ?? 0) + 1);
+  if ([...perDay.values()].some((n) => n > MAX_HAPPY_PER_DAY)) return { error: `Octopus allows at most ${MAX_HAPPY_PER_DAY} Happy Hours a day.` };
+
+  const out: BookResult = { booked: [], failed: [] };
+  for (const x of slots.sort((a, b) => a.startAt - b.startAt)) {
+    try {
+      await client.gql(BOOK, { a: acct.number, c: x.code }, true);
+      out.booked.push(x.id);
+    } catch (err) {
+      out.failed.push({ id: x.id, error: (err as Error).message });
+    }
+  }
+  return out;
+}
+
+/** Cancel a Happy Hour booking (our code, ss-<id>). */
+export async function cancelHappyHour(db: Database.Database, client: OctopusClient, acct: OctopusAccount, code: string, now = Date.now()) {
+  const row = db.prepare("SELECT ext_code, start_at FROM octopus_events WHERE code = ? AND campaign = 'happy_hour' AND gone_at IS NULL").get(code) as
+    | { ext_code: string | null; start_at: number }
+    | undefined;
+  if (!row) return { error: 'That booking isn’t listed any more.' };
+  if (row.start_at <= now) return { error: 'It has already started.' };
+  if (!row.ext_code) return { error: 'Octopus’s code for it isn’t known yet; cancel it in the Octopus app.' };
+  try {
+    await client.gql(CANCEL, { a: acct.number, c: row.ext_code }, true);
+    return { ok: true as const };
+  } catch (err) {
+    return { error: (err as Error).message };
+  }
 }
