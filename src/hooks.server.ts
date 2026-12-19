@@ -43,6 +43,8 @@ export const handle: Handle = async ({ event, resolve }) => {
   h.set('cross-origin-opener-policy', 'same-origin');
   if (event.url.protocol === 'https:') h.set('strict-transport-security', 'max-age=31536000; includeSubDomains');
   // Logged-in pages carry live data: keep them out of shared/proxy caches.
-  if (!isPublic) h.set('cache-control', 'private, no-store');
+  // The live stream also gets no-transform, so proxies don't compress (and buffer) it.
+  const isStream = h.get('content-type')?.startsWith('text/event-stream');
+  if (!isPublic) h.set('cache-control', isStream ? 'private, no-store, no-transform' : 'private, no-store');
   return response;
 };

@@ -1,8 +1,16 @@
+import { json } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 import { getLive } from '#lib/server/live.ts';
 
-/** Server-Sent Events: pushes the latest reading whenever the collector writes a new one. */
-export const GET: RequestHandler = ({ request }) => {
+/**
+ * Server-Sent Events: pushes the latest reading whenever the collector writes a new one.
+ * `?once=1` returns the same payload as plain JSON: the page's fallback when the stream stalls.
+ */
+export const GET: RequestHandler = ({ request, url }) => {
+  if (url.searchParams.has('once')) {
+    return json(getLive(), { headers: { 'cache-control': 'no-store' } });
+  }
+
   let interval: ReturnType<typeof setInterval> | undefined;
   let lastKey = '';
   let lastSent = 0;
@@ -46,6 +54,8 @@ export const GET: RequestHandler = ({ request }) => {
       'cache-control': 'no-cache, no-transform',
       connection: 'keep-alive',
       'x-accel-buffering': 'no', // stop nginx buffering the stream
+      // Already "encoded", so Caddy's `encode` (and other compressing proxies) pass it through unbuffered.
+      'content-encoding': 'identity',
     },
   });
 };

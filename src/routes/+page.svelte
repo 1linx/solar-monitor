@@ -17,19 +17,75 @@
 
   const STALE_MS = 35_000; // > 3 missed polls at 10 s
 
+  /** The server sends something at least every 15 s, so silence longer than this means the stream is stuck. */
+  const STREAM_QUIET_MS = 20_000;
+  const STREAM_REOPEN_MS = 40_000;
+
   onMount(() => {
-    const es = new EventSource('/api/live');
-    es.onmessage = (e) => {
-      const p = JSON.parse(e.data) as LivePayload;
+    let es: EventSource | null = null;
+    let lastStreamMsg = Date.now();
+    let openedAt = 0;
+
+    const apply = (p: LivePayload) => {
       live = p;
       skew = p.now - Date.now();
       streamOk = true;
     };
-    es.onerror = () => (streamOk = false); // EventSource reconnects by itself
+
+    // The live stream. Phones drop it when the app is in the background and some proxies buffer it,
+    // so it's backed by a plain fetch and reopened when it goes quiet.
+    const open = () => {
+      es?.close();
+      openedAt = lastStreamMsg = Date.now();
+      es = new EventSource('/api/live');
+      es.onmessage = (e) => {
+        lastStreamMsg = Date.now();
+        apply(JSON.parse(e.data) as LivePayload);
+      };
+      es.onerror = () => (streamOk = false); // EventSource retries by itself; the watchdog covers the rest
+    };
+
+    let fetching = false;
+    const fetchNow = async () => {
+      if (fetching) return;
+      fetching = true;
+      try {
+        const r = await fetch('/api/live?once=1', { cache: 'no-store' });
+        if (r.status === 401) location.href = `/login?next=${encodeURIComponent(location.pathname)}`;
+        else if (r.ok) apply((await r.json()) as LivePayload);
+      } catch {
+        streamOk = false;
+      } finally {
+        fetching = false;
+      }
+    };
+
+    const watchdog = setInterval(() => {
+      if (document.hidden) return;
+      const quiet = Date.now() - lastStreamMsg;
+      if (quiet > STREAM_QUIET_MS) void fetchNow(); // poll every 10 s while the stream is stuck
+      if (quiet > STREAM_REOPEN_MS && Date.now() - openedAt > STREAM_REOPEN_MS) open();
+    }, 10_000);
+
+    // Back from the background, a sleeping laptop or a dropped connection: refresh straight away.
+    const wake = () => {
+      if (document.hidden) return;
+      void fetchNow();
+      if (Date.now() - lastStreamMsg > STREAM_QUIET_MS) open();
+    };
+    document.addEventListener('visibilitychange', wake);
+    window.addEventListener('online', wake);
+    window.addEventListener('pageshow', wake);
+
+    open();
     const t = setInterval(() => (clock = Date.now()), 1000);
     return () => {
-      es.close();
+      es?.close();
+      clearInterval(watchdog);
       clearInterval(t);
+      document.removeEventListener('visibilitychange', wake);
+      window.removeEventListener('online', wake);
+      window.removeEventListener('pageshow', wake);
     };
   });
 
