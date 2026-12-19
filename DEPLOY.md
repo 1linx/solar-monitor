@@ -133,12 +133,13 @@ HTTPS is required: the PWA install and the `secure` session cookie both depend o
 
 ```sh
 cd ~/solar-monitor
-git pull --ff-only
-npm ci                     # only if package-lock.json changed
-npm run build
-pm2 restart solar-monitor --update-env
+git pull --ff-only && npm ci && npm run build && pm2 restart solar-monitor --update-env
 curl -I localhost:3040
 ```
+
+Always run `npm ci`: it's quick when nothing changed, and the build fails with
+"failed to resolve import" if a release added a package and it was skipped. If the build fails,
+the chain stops before the restart, so the site keeps running the previous version.
 
 ### Backups
 
