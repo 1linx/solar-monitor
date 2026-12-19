@@ -257,7 +257,7 @@ how old the data is. **Sign out** also deletes that offline copy from the device
 On iPhone the installed app has its own cookie storage, separate from Safari, so sign in once inside the
 installed app.
 
-**Notifications:** in the installed app, open **Octopus** and tap **Turn on** under Octoplus events, then
+**Notifications:** in the installed app, open **Settings** (in the menu) and tap **Turn on**, then
 **Allow**. **Send a test** checks it end to end. On iPhone this only works from the Home Screen app
 (iOS 16.4+), not from a Safari tab. To stop them, tap **Turn off**, or turn them off for the app in the
 phone's Settings → Notifications.

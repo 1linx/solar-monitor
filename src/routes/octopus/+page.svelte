@@ -1,7 +1,6 @@
 <script lang="ts">
   import { enhance } from '$app/forms';
   import MirrorBars from '#lib/components/MirrorBars.svelte';
-  import PushToggle from '#lib/components/PushToggle.svelte';
   import type { Tick } from '#lib/components/LineChart.svelte';
   import { londonHHMM } from '#lib/london.ts';
   import { fmtAgo } from '#lib/format.ts';
@@ -366,7 +365,7 @@
         No upcoming events. Octopus announces free electricity sessions a day or two ahead; they show up here within 30 minutes.
       </p>
     {/if}
-    <PushToggle publicKey={data.push.publicKey} devices={data.push.devices} />
+    <p class="fine">Get a notification for each new event, and when Happy Hours come out: <a href="/settings">Settings</a>.</p>
     {#if data.past.length}
       <details>
         <summary>Past events</summary>

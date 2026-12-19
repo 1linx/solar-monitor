@@ -20,13 +20,33 @@
     { href: '/arrays', label: 'Arrays', ready: true },
     { href: '/history', label: 'History', ready: false },
     { href: '/octopus', label: 'Octopus', ready: true },
+    { href: '/settings', label: 'Settings', ready: true },
   ];
+
+  // Narrow screens: a menu button instead of a row of tabs that would scroll sideways.
+  let open = $state(false);
+  let current = $derived(links.find((l) => l.href === page.url.pathname)?.label ?? '');
+  $effect(() => {
+    void page.url.pathname; // close the menu after every navigation
+    open = false;
+  });
+  function onWindowClick(e: MouseEvent) {
+    if (open && !(e.target as Element).closest('nav')) open = false;
+  }
 </script>
+
+<svelte:window onclick={onWindowClick} onkeydown={(e) => e.key === 'Escape' && (open = false)} />
 
 <div class="shell">
   {#if page.url.pathname !== '/login'}
   <nav aria-label="Main">
     <span class="brand">Solar</span>
+    {#if current}<span class="here" aria-hidden="true">{current}</span>{/if}
+    <button class="menu" aria-expanded={open} aria-controls="nav-links" onclick={() => (open = !open)}>
+      <span class="bars" aria-hidden="true"><i></i><i></i><i></i></span>
+      <span class="sr">{open ? 'Close menu' : 'Menu'}</span>
+    </button>
+    <div id="nav-links" class="links" class:open>
     <ul>
       {#each links as l}
         <li>
@@ -41,6 +61,7 @@
     <form method="POST" action="/logout" class="out" onsubmit={signOut}>
       <button type="submit">Sign out</button>
     </form>
+    </div>
   </nav>
   {/if}
   <main>
@@ -122,12 +143,120 @@
     color: var(--text-primary);
   }
   nav {
+    position: relative;
     display: flex;
     align-items: center;
     gap: 20px;
     padding: 14px 0;
     border-bottom: 1px solid var(--border);
     margin-bottom: 20px;
+  }
+  .links {
+    display: flex;
+    align-items: center;
+    gap: 20px;
+    flex: 1;
+  }
+  .here,
+  .menu {
+    display: none;
+  }
+  .sr {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+  }
+  @media (max-width: 780px) {
+    nav {
+      gap: 10px;
+      padding: 10px 0;
+    }
+    .here {
+      display: block;
+      font-size: 14px;
+      color: var(--text-secondary);
+    }
+    .here::before {
+      content: '/';
+      margin-right: 10px;
+      opacity: 0.5;
+    }
+    .menu {
+      display: grid;
+      place-items: center;
+      margin-left: auto;
+      width: 44px;
+      height: 44px;
+      background: none;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      color: var(--text-primary);
+      cursor: pointer;
+    }
+    .bars {
+      display: grid;
+      gap: 4px;
+    }
+    .bars i {
+      display: block;
+      width: 18px;
+      height: 2px;
+      border-radius: 1px;
+      background: currentColor;
+      transition: transform 0.15s ease, opacity 0.15s ease;
+    }
+    .menu[aria-expanded='true'] .bars i:nth-child(1) {
+      transform: translateY(6px) rotate(45deg);
+    }
+    .menu[aria-expanded='true'] .bars i:nth-child(2) {
+      opacity: 0;
+    }
+    .menu[aria-expanded='true'] .bars i:nth-child(3) {
+      transform: translateY(-6px) rotate(-45deg);
+    }
+    .links {
+      display: none;
+      position: absolute;
+      z-index: 20;
+      top: calc(100% + 6px);
+      right: 0;
+      min-width: 220px;
+      flex-direction: column;
+      align-items: stretch;
+      gap: 4px;
+      padding: 8px;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      box-shadow: 0 12px 32px rgb(0 0 0 / 0.35);
+    }
+    .links.open {
+      display: flex;
+    }
+    .links ul {
+      flex-direction: column;
+      overflow: visible;
+    }
+    .links a,
+    .links .soon {
+      padding: 11px 14px;
+      border-radius: 8px;
+      font-size: 15px;
+    }
+    .out {
+      margin: 4px 0 0;
+      padding-top: 4px;
+      border-top: 1px solid var(--border);
+    }
+    .out button {
+      width: 100%;
+      text-align: left;
+      padding: 11px 14px;
+      font-size: 15px;
+    }
   }
   .brand {
     font-weight: 650;

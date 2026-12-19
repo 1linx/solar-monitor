@@ -7,18 +7,15 @@ import { octopusView } from '#lib/server/octopus-view.ts';
 import { OctopusClient, getState, syncOctopus } from '#lib/server/octopus.ts';
 import { happyHours } from '#lib/server/happy-hours.ts';
 import { healthProblems } from '#lib/server/octopus-health.ts';
-import { listDevices, pushConfig } from '#lib/server/push.ts';
 import { addEvent } from '#lib/server/schedule.ts';
 
 export const load: PageServerLoad = () => {
   const db = getDb();
   const writes = db.prepare("SELECT value FROM collector_state WHERE key = 'writes_enabled'").pluck().get() as string | undefined;
-  const push = pushConfig();
   return {
     now: Date.now(),
     hasKey: !!serverConfig.octopusApiKey,
     writesEnabled: writes === 'true',
-    push: { publicKey: push?.publicKey ?? null, devices: listDevices(db) },
     happy: happyHours(db),
     problems: healthProblems(db),
     ...octopusView(db),

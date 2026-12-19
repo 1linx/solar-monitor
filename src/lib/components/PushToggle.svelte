@@ -5,7 +5,7 @@
    * Turn push notifications on or off for this device. On iPhone and iPad, web notifications
    * only work in the app added to the Home Screen, and permission must be asked from a tap.
    */
-  let { publicKey, devices }: { publicKey: string | null; devices: { label: string | null }[] } = $props();
+  let { publicKey }: { publicKey: string | null } = $props();
 
   type State = 'checking' | 'unsupported' | 'ios-install' | 'off' | 'on' | 'blocked' | 'server-off';
   let status = $state<State>('checking');
@@ -110,7 +110,7 @@
 <div class="push">
   <div class="row">
     <div class="txt">
-      <strong>Notifications</strong>
+      <strong>On this device</strong>
       <span class="meta">
         {#if status === 'checking'}Checking this device…
         {:else if status === 'on'}On for this device. You’ll hear when a new event is scheduled.
@@ -132,16 +132,11 @@
   </div>
   {#if note}<p class="fine" role="status">{note}</p>{/if}
   {#if error}<p class="fine err" role="alert">{error}</p>{/if}
-  {#if devices.length && status !== 'server-off'}
-    <p class="fine">Signed up: {devices.map((d) => d.label ?? 'device').join(', ')}</p>
-  {/if}
 </div>
 
 <style>
   .push {
     margin-top: 14px;
-    padding-top: 12px;
-    border-top: 1px solid var(--border);
   }
   .row {
     display: flex;

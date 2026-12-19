@@ -215,9 +215,10 @@ Smart-meter data reaches Octopus a day or so late, so the Octopus page always tr
 
 ### Notifications
 
-With `VAPID_PUBLIC_KEY` and `VAPID_PRIVATE_KEY` set (`npm run -s vapid-keys`), the Octopus page has a
-**Turn on** button for notifications on each device. Each new Octoplus event then sends one: the time
-of the event and what was scheduled, or why it couldn't be. Tapping it opens the Schedule.
+With `VAPID_PUBLIC_KEY` and `VAPID_PRIVATE_KEY` set (`npm run -s vapid-keys`), the **Settings** page has
+a **Turn on** button for notifications on each device, and lists the devices signed up. Notifications
+cover new Octoplus events (what was scheduled, or why it couldn't be), bookings cancelled or moved in
+the Octopus app, new Happy Hour slots with suggestions, and losing touch with Octopus.
 Messages go through Apple's, Google's or Mozilla's push service, encrypted so only your device can
 read them; the server only sends to those services. On iPhone this needs iOS 16.4 or later, and the
 app must be added to the Home Screen first.
