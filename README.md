@@ -15,6 +15,8 @@ should work for other LuxPower/EG4 models that use the same dongle.
 - **Live power flow:** solar → home / battery / grid, updated every 10 s via Server-Sent Events.
 - **Today at a glance:** generation, home use, import/export, battery in/out and self-sufficiency,
   from the inverter's own energy counters.
+- **Day view:** where power came from (solar, battery, grid) and went (home, battery, export) through
+  any day, with the battery level underneath. Days stay available at 5-minute detail for two years.
 - **Array comparison:** the two arrays' output per installed kWp through any day, daily yield over the
   last 30 days, and a check on which PV input each array is wired to.
 - **Battery detail:** state of charge, cell voltages and temperatures, cycle count, health.
@@ -203,7 +205,8 @@ shrinking.
 - [x] Password + authenticator-app 2FA
 - [x] Rollups and retention on the server (raw 30 d → 5-min 2 y → hourly and daily forever)
 - [x] Arrays: both arrays per kWp, daily yield, PV1/PV2 wiring check
-- [ ] Today (stacked day chart + SOC), History (daily/monthly kWh)
+- [x] Today: power in and out through the day, battery level, the day's totals
+- [ ] History (daily/monthly kWh)
 - [x] Grid charge on demand behind `ENABLE_WRITES`: allow-listed registers, a confirmation step and
       a permanent log, queued on the server and picked up by the collector (no inbound connections)
 - [x] Scheduled charges for Octopus free-electricity and low-use hours, run by the collector

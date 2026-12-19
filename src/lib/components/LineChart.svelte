@@ -30,6 +30,8 @@
     label = 'peak',
     dots = false,
     height = 240,
+    max,
+    hover = $bindable(null),
   }: {
     xs: number[];
     series: Series[];
@@ -43,12 +45,17 @@
     label?: 'peak' | 'end' | 'none';
     dots?: boolean;
     height?: number;
+    /** Fixed top of the y scale (e.g. 100 for a percentage); otherwise rounded up from the data. */
+    max?: number;
+    /** Crosshair position (index into xs). Bind it to share one crosshair between charts. */
+    hover?: number | null;
   } = $props();
 
   let width = $state(0);
   const uid = $props.id();
   const clipId = `plot-${uid}`;
-  let hover = $state<number | null>(null);
+  /** This chart has the pointer or focus, so it shows the tooltip (a bound partner shows only the crosshair). */
+  let active = $state(false);
 
   // End labels sit to the right of the lines, so leave room for them.
   let M = $derived({ top: 22, right: label === 'end' ? 66 : 14, bottom: 26, left: 40 });
@@ -57,13 +64,13 @@
 
   /** Clean y ticks: 0 to a rounded max in 3–5 steps. */
   let yTicks = $derived.by(() => {
-    let max = 0;
-    for (const s of series) for (const v of s.values) if (v != null && v > max) max = v;
-    if (max <= 0) max = 1;
-    const raw = max / 4;
+    let hi = 0;
+    for (const s of series) for (const v of s.values) if (v != null && v > hi) hi = v;
+    if (hi <= 0) hi = 1;
+    const raw = (max ?? hi) / 4;
     const mag = 10 ** Math.floor(Math.log10(raw));
-    const step = [1, 2, 2.5, 5, 10].map((m) => m * mag).find((s) => s >= raw) ?? raw;
-    const top = Math.ceil(max / step) * step;
+    const step = max != null ? raw : ([1, 2, 2.5, 5, 10].map((m) => m * mag).find((s) => s >= raw) ?? raw);
+    const top = max ?? Math.ceil(hi / step) * step;
     const out: number[] = [];
     for (let v = 0; v <= top + step / 2; v += step) out.push(Number(v.toPrecision(6)));
     return out;
@@ -140,12 +147,14 @@
   }
   function onMove(e: PointerEvent) {
     const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    active = true;
     hover = nearest(e.clientX - r.left);
   }
   function onKey(e: KeyboardEvent) {
     if (!xs.length) return;
     if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
       e.preventDefault();
+      active = true;
       const step = e.key === 'ArrowRight' ? 1 : -1;
       hover = Math.min(xs.length - 1, Math.max(0, (hover ?? (step > 0 ? -1 : xs.length)) + step));
     } else if (e.key === 'Escape') hover = null;
@@ -174,9 +183,9 @@
   aria-valuetext={valueText}
   tabindex="0"
   onpointermove={onMove}
-  onpointerleave={() => (hover = null)}
+  onpointerleave={() => ((hover = null), (active = false))}
   onkeydown={onKey}
-  onblur={() => (hover = null)}
+  onblur={() => ((hover = null), (active = false))}
 >
   {#if width}
     <svg {width} {height} aria-hidden="true">
@@ -216,7 +225,7 @@
       {/each}
     </svg>
 
-    {#if hover != null}
+    {#if hover != null && active}
       <div class="tip" style:left="{tipLeft}px" class:flip={tipLeft > width - 150} role="status">
         <div class="tip-x">{fmtX(xs[hover]!)}</div>
         {#each series as s (s.key)}

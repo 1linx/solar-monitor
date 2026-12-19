@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import { invalidateAll } from '$app/navigation';
   import LineChart, { type Series, type Tick } from '#lib/components/LineChart.svelte';
+  import DayNav from '#lib/components/DayNav.svelte';
   import { londonHHMM, londonMidnight } from '#lib/london.ts';
 
   let { data } = $props();
@@ -100,16 +101,7 @@
   <p class="sub">The two arrays compared per kWp of panels, so the 12-panel and 4-panel arrays read like-for-like.</p>
 </header>
 
-<nav class="days" aria-label="Day">
-  <a href="?day={data.prev}" data-sveltekit-noscroll aria-label="Previous day">‹</a>
-  <strong>{dayTitle}</strong>
-  {#if data.next}
-    <a href="?day={data.next}" data-sveltekit-noscroll aria-label="Next day">›</a>
-    <a href="?" class="today" data-sveltekit-noscroll>Today</a>
-  {:else}
-    <span class="off" aria-hidden="true">›</span>
-  {/if}
-</nav>
+<DayNav day={data.day} today={data.today} prev={data.prev} next={data.next} />
 
 <section class="tiles" aria-label="Per array">
   {#each KEYS as k (k)}
@@ -278,35 +270,6 @@
     color: var(--text-secondary);
     font-size: 14px;
     line-height: 1.45;
-  }
-  .days {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    margin: 0 0 14px;
-    font-size: 15px;
-  }
-  .days a,
-  .days .off {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    min-width: 36px;
-    min-height: 36px;
-    border-radius: 999px;
-    border: 1px solid var(--border);
-    color: var(--text-primary);
-    text-decoration: none;
-    font-size: 18px;
-    line-height: 1;
-  }
-  .days .off {
-    opacity: 0.3;
-  }
-  .days .today {
-    font-size: 13.5px;
-    padding: 0 12px;
-    margin-left: auto;
   }
   .tiles {
     display: grid;
