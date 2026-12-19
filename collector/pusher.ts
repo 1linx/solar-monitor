@@ -6,10 +6,19 @@
  * - Sends a heartbeat every 30 s even with nothing new, so the site can tell
  *   "collector can't reach the inverter" from "collector can't reach us".
  * - Only ever makes outbound requests; the NAS needs no open ports.
+ * - Control: each push carries the charge settings and any command outcomes (from a persisted
+ *   outbox, so none are lost in an outage); the response may carry new commands.
  */
 import type Database from 'better-sqlite3';
 import { log } from './log.js';
-import { INGEST_MAX_ROWS, type IngestPayload, type Reading } from './schema.js';
+import { INGEST_MAX_ROWS, type ControlCommand, type ControlEvent, type IngestPayload, type IngestResponse, type Reading } from './schema.js';
+
+export type PusherHooks = {
+  /** Extra collector fields for each push (writes enabled, charge state). */
+  status?: () => { writesEnabled: boolean; control: unknown };
+  /** Called with commands from the website. */
+  onCommands?: (commands: ControlCommand[]) => void;
+};
 
 const HEARTBEAT_MS = 30_000;
 const MIN_BACKOFF = 5_000;
@@ -33,6 +42,7 @@ export class Pusher {
     private db: Database.Database,
     private url: string,
     private token: string,
+    private hooks: PusherHooks = {},
   ) {
     this.selectBatch = db.prepare(`SELECT * FROM readings WHERE ts > ? ORDER BY ts LIMIT ${INGEST_MAX_ROWS}`);
     this.countBacklog = db.prepare('SELECT COUNT(*) FROM readings WHERE ts > ?').pluck();
@@ -122,9 +132,12 @@ export class Pusher {
         lastError: lastError?.value ?? null,
         lastErrorAt: lastError?.ts ?? null,
         backlog: (this.countBacklog.get(cursor) as number) - rows.length,
+        ...this.hooks.status?.(),
       },
       readings: rows,
     };
+    const events = this.outbox();
+    if (events.length) payload.controlEvents = events;
 
     const res = await fetch(this.url, {
       method: 'POST',
@@ -137,9 +150,32 @@ export class Pusher {
       throw new Error(`HTTP ${res.status} ${body}`);
     }
     this.lastPushAt = Date.now();
+    if (events.length) this.dropFromOutbox(events.length);
+    const reply = (await res.json().catch(() => null)) as IngestResponse | null;
+    if (reply?.commands?.length) this.hooks.onCommands?.(reply.commands);
     if (rows.length) {
       this.setState.run('push_cursor', String(rows[rows.length - 1]!.ts), Date.now());
       log.debug(`push: sent ${rows.length} reading(s)`);
     }
+  }
+
+  /** Queue a control event for the website. Persisted, so it survives restarts and outages. */
+  report(event: ControlEvent) {
+    const list = this.outbox();
+    list.push(event);
+    this.setState.run('control_outbox', JSON.stringify(list.slice(-100)), Date.now());
+    this.kick();
+  }
+
+  private outbox(): ControlEvent[] {
+    try {
+      return JSON.parse(this.state('control_outbox')?.value ?? '[]') as ControlEvent[];
+    } catch {
+      return [];
+    }
+  }
+
+  private dropFromOutbox(n: number) {
+    this.setState.run('control_outbox', JSON.stringify(this.outbox().slice(n)), Date.now());
   }
 }

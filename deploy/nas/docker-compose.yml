@@ -18,6 +18,8 @@ services:
       POLL_SECONDS: ${POLL_SECONDS:-10}
       INGEST_URL: ${INGEST_URL:-}
       INGEST_TOKEN: ${INGEST_TOKEN:-}
+      # Grid-charge control from the website. The only writes the collector can make. Off by default.
+      ENABLE_WRITES: ${ENABLE_WRITES:-false}
       LOG_LEVEL: ${LOG_LEVEL:-info}
       TZ: Europe/London
     volumes:

@@ -6,7 +6,9 @@ import {
   decodeFrame,
   encodeHeartbeat,
   encodeReadRequest,
+  encodeWriteSingle,
   registerWords,
+  toHex,
 } from '../collector/lux/packet.js';
 import { decodeInputBlock0 } from '../collector/lux/registers.js';
 
@@ -168,5 +170,45 @@ describe('decodeInputBlock0', () => {
     expect(d.p_battery).toBe(3456);
     expect(d.p_grid).toBe(3876);
     expect(d.p_load_derived).toBe(350); // 0 + 3876 - 0 - 3526
+  });
+});
+
+// Generated with luxpower-ha-integration classes/lxp_request_builder.py
+// (prepare_packet_for_write / prepare_packet_for_read), datalog "AB12345678", inverter "1234567890".
+describe('write requests (golden frames from the HA integration)', () => {
+  const hex = (u: Uint8Array) => toHex(u).replace(/\s/g, '').toLowerCase();
+  const ids = { datalog: 'AB12345678', inverter: '1234567890' };
+
+  it('writes register 21 (function-enable bits)', () => {
+    expect(hex(encodeWriteSingle({ ...ids, register: 21, value: 0x8680 }))).toBe(
+      'a11a0100200001c241423132333435363738120000063132333435363738393015008086d5b9',
+    );
+  });
+
+  it('writes a charge time (hour low byte, minute high byte)', () => {
+    expect(hex(encodeWriteSingle({ ...ids, register: 68, value: 14 | (30 << 8) }))).toBe(
+      'a11a0100200001c241423132333435363738120000063132333435363738393044000e1ea14f',
+    );
+  });
+
+  it('reads holding registers 12-21', () => {
+    expect(hex(encodeReadRequest({ ...ids, deviceFunction: DeviceFunction.ReadHold, register: 12, count: 10 }))).toBe(
+      'a11a0100200001c24142313233343536373812000003313233343536373839300c000a00f124',
+    );
+  });
+
+  it('rejects out-of-range values', () => {
+    expect(() => encodeWriteSingle({ ...ids, register: 21, value: 0x10000 })).toThrow();
+    expect(() => encodeWriteSingle({ ...ids, register: -1, value: 0 })).toThrow();
+  });
+
+  it('decodes the inverter echo of a write', () => {
+    // The reply to a single write carries register + value with no length byte, in any protocol.
+    const req = encodeWriteSingle({ ...ids, register: 67, value: 90 });
+    const reply = new Uint8Array(req);
+    reply[2] = 2; // inverters answer in a newer protocol
+    const p = decodeFrame(reply);
+    expect(p).toMatchObject({ kind: 'translated', deviceFunction: DeviceFunction.WriteSingle, register: 67 });
+    if (p.kind === 'translated') expect(registerWords(p.values)).toEqual([90]);
   });
 });

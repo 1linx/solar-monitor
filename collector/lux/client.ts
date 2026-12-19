@@ -17,6 +17,7 @@ import {
   decodeFrame,
   encodeHeartbeat,
   encodeReadRequest,
+  encodeWriteSingle,
   registerWords,
   toHex,
   type Packet,
@@ -90,6 +91,29 @@ export class LuxClient extends EventEmitter {
         count,
       });
       this.queue.push({ fn, register, count, resolve, reject, frame });
+      this.pump();
+    });
+  }
+
+  /**
+   * Write one holding register (0x06). Resolves once the inverter echoes the same register and
+   * value; rejects on a different echo, an error reply, timeout or disconnect.
+   */
+  writeSingle(register: number, value: number): Promise<void> {
+    return new Promise((resolve, reject) => {
+      if (!this.connected) return reject(new Error('not connected'));
+      const frame = encodeWriteSingle({ datalog: this.opts.datalog, inverter: this.opts.inverter, register, value });
+      this.queue.push({
+        fn: DeviceFunction.WriteSingle,
+        register,
+        count: 1,
+        resolve: (words) =>
+          words[0] === value
+            ? resolve()
+            : reject(new Error(`write ${register}=${value}: inverter echoed ${words[0]}`)),
+        reject,
+        frame,
+      });
       this.pump();
     });
   }
@@ -210,7 +234,13 @@ export class LuxClient extends EventEmitter {
     next.timer = setTimeout(() => {
       this.complete(next);
       this.consecutiveTimeouts++;
-      next.reject(new Error(`timeout reading ${next.fn === DeviceFunction.ReadInput ? 'input' : 'hold'} ${next.register}+${next.count}`));
+      next.reject(
+        new Error(
+          next.fn === DeviceFunction.WriteSingle
+            ? `timeout writing hold ${next.register}`
+            : `timeout reading ${next.fn === DeviceFunction.ReadInput ? 'input' : 'hold'} ${next.register}+${next.count}`,
+        ),
+      );
       if (this.consecutiveTimeouts >= MAX_CONSECUTIVE_TIMEOUTS) {
         log.warn(`lux: ${this.consecutiveTimeouts} consecutive timeouts; forcing reconnect`);
         this.consecutiveTimeouts = 0;

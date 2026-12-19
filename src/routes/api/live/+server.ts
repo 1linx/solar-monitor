@@ -14,7 +14,8 @@ export const GET: RequestHandler = ({ request }) => {
       const send = () => {
         try {
           const p = getLive();
-          const key = `${p.snapshot?.ts ?? 0}|${p.collector.connection}|${p.collector.lastErrorAt}|${p.collector.backlog}`;
+          const top = p.control.log[0];
+          const key = `${p.snapshot?.ts ?? 0}|${p.collector.connection}|${p.collector.lastErrorAt}|${p.collector.backlog}|${top?.id}:${top?.status}|${p.control.reportedAt}`;
           // push on change, and at least every 15 s so the client's "updated Xs ago" and staleness stay honest
           if (key !== lastKey || Date.now() - lastSent > 15_000) {
             push(`data: ${JSON.stringify(p)}\n\n`);
@@ -26,7 +27,7 @@ export const GET: RequestHandler = ({ request }) => {
         }
       };
       send();
-      interval = setInterval(send, 2000);
+      interval = setInterval(send, 1000);
       request.signal.addEventListener('abort', () => {
         clearInterval(interval);
         try {

@@ -201,6 +201,16 @@ Readings live in the `collector-data` volume. Nothing that hasn't been sent to t
 pruned, so you can start collecting before the website exists and it back-fills when connected.
 Stopping the stack sends SIGTERM, and the collector closes the dongle socket and SQLite cleanly.
 
+### Turning on grid-charge control
+
+The **Grid charging** card on the Live page is read-only until the collector allows it. Stack →
+**Editor** → add `ENABLE_WRITES` = `true` → **Update the stack**. The log then shows
+`control: ENABLE_WRITES=true, grid-charge commands from the website will be carried out`.
+
+For the first one, start a short charge (30 min) and check in the LuxCloud app that AC charge is on
+with a window covering now; then stop it and check the window has gone and AC charge is back as it
+was. To switch control off again, set it to `false` (or remove it) and update the stack.
+
 ### Connecting it to the website later
 
 Stack → **Editor** → fill in `INGEST_URL` and `INGEST_TOKEN` → **Update the stack**. The container

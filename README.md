@@ -7,8 +7,8 @@ it in an installable web app with live power flow.
 Built for a Lux 3600 (3.6 kW hybrid) with 6.4 kWh of battery and two PV arrays. The protocol code
 should work for other LuxPower/EG4 models that use the same dongle.
 
-> **Status:** read-only monitoring works. Remote control (charge/discharge windows) is planned
-> behind an explicit `ENABLE_WRITES` flag. See [Roadmap](#roadmap).
+> **Status:** monitoring works, and the battery can be charged from the grid on demand. Control is
+> off unless the collector has `ENABLE_WRITES=true`. See [Grid charging](#grid-charging).
 
 ## Features
 
@@ -129,6 +129,29 @@ All settings are environment variables, documented in **[.env.example](.env.exam
 (serials, IPs, tokens, password hash) belong only in your local `.env`, in Portainer's stack
 environment, or in the server's `.env`. Never commit them.
 
+### Grid charging
+
+The Live page has a **Grid charging** card: pick a duration (30 min to 4 h) and a target (80–100%),
+confirm, and the battery charges from the grid. Stop it any time, and it stops by itself when the
+time is up or the battery reaches the target.
+
+How it travels: the button queues a command on the website; the collector collects it with its next
+push (within ~10 s), carries it out and reports back. Nothing connects into the home network.
+
+Safety:
+
+- **Off by default.** The collector only acts on commands with `ENABLE_WRITES=true` in its own
+  environment (the Portainer stack). A compromised website can't switch that on.
+- **Two commands only**, start and stop charging. The collector translates them into writes to an
+  allow-list of registers (21 bit 7, 67, 68–73) and refuses anything else.
+- **Leaves your own schedule alone.** It uses a free AC charge window, and on stop puts the AC charge
+  switch and the SOC limit back as they were.
+- **A fixed end time on the inverter**, so a charge ends even if the NAS or the internet drops.
+- **Commands expire after 2 minutes**, so a press during an outage never fires later.
+- **Every action is logged** (`control_log`), including automatic stops, and shown on the page.
+
+Register details are in [NOTES.md](NOTES.md#holding-registers-used-for-grid-charge-control-collectorcontrolts).
+
 ### Data retention
 
 The website keeps four levels of detail, so the database stays small while years of history survive:
@@ -152,8 +175,9 @@ shrinking.
 - [x] Password + authenticator-app 2FA
 - [x] Rollups and retention on the server (raw 30 d → 5-min 2 y → hourly and daily forever)
 - [ ] Today (stacked day chart + SOC), Arrays (PV1 vs PV2 per kWp), History (daily/monthly kWh)
-- [ ] Writes behind `ENABLE_WRITES`: an allow-list of registers, a confirmation step and an audit log,
-      queued on the server and picked up by the collector (no inbound connections at home)
+- [x] Grid charge on demand behind `ENABLE_WRITES`: allow-listed registers, a confirmation step and
+      a permanent log, queued on the server and picked up by the collector (no inbound connections)
+- [ ] Scheduled charges (free/cheap hours, expected low solar)
 - [ ] Tariff awareness (e.g. Octopus Agile) for cheap-rate charging
 
 ## Credits

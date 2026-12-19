@@ -1,3 +1,5 @@
+import type { ActiveCharge, ChargeSettings } from '../../collector/control.ts';
+
 export type PvInput = {
   input: 'PV1' | 'PV2';
   array: string; // 'A' | 'B'
@@ -18,6 +20,7 @@ export type Snapshot = {
     soc: number;
     soh: number;
     w: number; // + charging, - discharging
+    fromGridW: number; // AC charging from the grid (rectifier)
     v: number | null;
     kwhStored: number;
     capacityKwh: number;
@@ -50,9 +53,34 @@ export type CollectorHealth = {
   backlog: number;
 };
 
+export type LogEntry = {
+  id: number;
+  createdAt: number;
+  source: 'app' | 'collector';
+  action: string;
+  params: { minutes?: number; targetSoc?: number } | null;
+  status: 'pending' | 'sent' | 'done' | 'failed' | 'expired';
+  finishedAt: number | null;
+  message: string | null;
+};
+
+export type ControlView = {
+  /** The collector accepts commands (ENABLE_WRITES=true in its stack). */
+  writesEnabled: boolean;
+  /** Charge settings as last read from the inverter, and the charge this app started (if any). */
+  settings: ChargeSettings | null;
+  active: ActiveCharge | null;
+  /** When the collector last reported them. */
+  reportedAt: number | null;
+  /** A command is waiting for the collector or its result. */
+  busy: boolean;
+  log: LogEntry[];
+};
+
 export type LivePayload = {
   now: number;
   snapshot: Snapshot | null;
   collector: CollectorHealth;
+  control: ControlView;
   error?: string;
 };

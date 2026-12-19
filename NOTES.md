@@ -142,6 +142,41 @@ Sources: E `ReadInput3`, H constants 80–107, 115–119.
 and ÷100 in another, and H says 0.01 A. The live value 800 would mean 8 A or 80 A. Left out until
 we can check it against the battery spec.
 
+## Holding registers used for grid-charge control (`collector/control.ts`)
+
+Sources: **H** = luxpower-ha-integration `constants/hold_registers.py`, `entity_descriptions/time_types.py`,
+`classes/lxp_request_builder.py`; **W** = lxp-bridge wiki `Holdings.md`, `Inverter-Setup.md`,
+`Troubleshooting.md`; **L** = lxp-bridge `src/coordinator/commands/timesync.rs`, `time_register_ops.rs`.
+
+| Reg | Meaning | Encoding | Read | Written | Source |
+|---|---|---|---|---|---|
+| 12 | clock year, month | low byte = year − 2000, high byte = month | ✓ | | H, L |
+| 13 | clock day, hour | low = day, high = hour | ✓ | | H, L |
+| 14 | clock minute, second | low = minute, high = second | ✓ | | H, L |
+| 21 | function enable bits | **bit 7 = ACChargeEn**; bit 11 ForcedChgEn, bit 15 FeedInGridEn, … | ✓ | bit 7 only | H, W |
+| 66 | AC charge power | % (0–100) | ✓ | | H, W |
+| 67 | AC charge SOC limit | % (0–100) | ✓ | ✓ | H, W |
+| 68/69 | AC charge window 1 start/end | `hour \| minute << 8`; start = end means unused | ✓ | ✓ | H, W, L |
+| 70/71 | AC charge window 2 | same | ✓ | ✓ | H, W, L |
+| 72/73 | AC charge window 3 | same | ✓ | ✓ | H, W, L |
+| 120 | bits 1–3 AC charge type (0 off, 1 time, 2 volt, 3 SOC) | newer firmware only | ✓ (display) | | H, W |
+
+**Write frame** (function 0x06): identical to a read request with the register count replaced by the
+value (H `prepare_packet_for_write`); the reply echoes register and value with no length byte. Our
+encoder matches H byte for byte (`tests/packet.test.ts`).
+
+**How a charge works.** Start: pick a free window (3, then 2, then 1), write it from the inverter's
+current clock to start + duration (never past 23:59), set reg 67 to the target, set bit 7 of reg 21
+(read-modify-write, refusing any other bit change). Every write is echo-checked and read back. Stop:
+zero our window (W `Troubleshooting.md`: leftover windows can keep drawing grid power), restore reg 67
+if it still holds our target, and clear bit 7 only if it was clear before. The collector also stops
+the charge when the battery reaches the target or the window ends. The window is a daily schedule on
+the inverter, so if the collector were down at the end time it would recur the next day until the
+collector cleans it up.
+
+Not yet confirmed on this inverter: the behaviour above is from the references and tested against a
+simulator. Check the first real charge in LuxCloud as well.
+
 ## What this inverter does not support (probed 2026-12-18)
 
 Input regs 120–199 read all zeros except 174 (=6), including **reg 170 `Pload`** (H) while the house

@@ -100,6 +100,29 @@ function buildFrame(protocol: number, tcpFunction: number, datalog: string, payl
   return frame;
 }
 
+/**
+ * A translated-data request: address 0 (to inverter), device function, inverter serial,
+ * register, then one u16 (the register count for reads, the value for a single write), CRC.
+ * Layout from luxpower-ha-integration lxp_request_builder.py (prepare_packet_for_read / _write)
+ * and lxp-bridge packet.rs (TranslatedData::bytes).
+ */
+function encodeTranslated(datalog: string, inverter: string, fn: DeviceFunction, register: number, word: number) {
+  if (!Number.isInteger(register) || register < 0 || register > 0xffff) throw new Error(`bad register ${register}`);
+  if (!Number.isInteger(word) || word < 0 || word > 0xffff) throw new Error(`bad 16-bit value ${word}`);
+  // inner: len(2) addr(1) fn(1) serial(10) reg(2) word(2) = 18, then CRC(2)
+  const data = new Uint8Array(20);
+  const dv = new DataView(data.buffer);
+  dv.setUint16(0, 18, true);
+  data[2] = 0; // address: 0 = to inverter
+  data[3] = fn;
+  data.set(serialBytes(inverter, 'inverter serial'), 4);
+  dv.setUint16(14, register, true);
+  dv.setUint16(16, word, true);
+  dv.setUint16(18, crc16Modbus(data.subarray(2, 18)), true);
+  // Requests are protocol 1 (TranslatedData::protocol() returns 1 except for WriteMulti).
+  return buildFrame(1, TcpFunction.TranslatedData, datalog, data);
+}
+
 /** Read `count` registers starting at `register` (function 0x03 hold / 0x04 input). */
 export function encodeReadRequest(opts: {
   datalog: string;
@@ -109,18 +132,12 @@ export function encodeReadRequest(opts: {
   count: number;
 }): Uint8Array {
   if (opts.count < 1 || opts.count > 127) throw new Error('count must be 1..127');
-  // inner: len(2) addr(1) fn(1) serial(10) reg(2) count(2) = 18, then CRC(2)
-  const data = new Uint8Array(20);
-  const dv = new DataView(data.buffer);
-  dv.setUint16(0, 18, true);
-  data[2] = 0; // address: 0 = to inverter
-  data[3] = opts.deviceFunction;
-  data.set(serialBytes(opts.inverter, 'inverter serial'), 4);
-  dv.setUint16(14, opts.register, true);
-  dv.setUint16(16, opts.count, true);
-  dv.setUint16(18, crc16Modbus(data.subarray(2, 18)), true);
-  // Requests are protocol 1 (TranslatedData::protocol() returns 1 except for WriteMulti).
-  return buildFrame(1, TcpFunction.TranslatedData, opts.datalog, data);
+  return encodeTranslated(opts.datalog, opts.inverter, opts.deviceFunction, opts.register, opts.count);
+}
+
+/** Write one holding register (function 0x06). The inverter replies echoing register and value. */
+export function encodeWriteSingle(opts: { datalog: string; inverter: string; register: number; value: number }): Uint8Array {
+  return encodeTranslated(opts.datalog, opts.inverter, DeviceFunction.WriteSingle, opts.register, opts.value);
 }
 
 /** Heartbeat reply: lxp-bridge echoes the received heartbeat (protocol 2, single 0 byte payload). */

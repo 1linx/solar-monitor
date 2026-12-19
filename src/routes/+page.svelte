@@ -1,10 +1,11 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import GridCharge from '#lib/components/GridCharge.svelte';
   import PowerFlow from '#lib/components/PowerFlow.svelte';
   import { fmtAgo, fmtKwh, fmtW } from '#lib/format.ts';
   import type { LivePayload } from '#lib/types.ts';
 
-  let { data } = $props();
+  let { data, form } = $props();
 
   // svelte-ignore state_referenced_locally
   let live = $state<LivePayload>(data.live);
@@ -107,6 +108,8 @@
   </section>
 
   <div class="cols">
+    <div class="wide"><GridCharge control={live.control} {s} now={clock + skew} {form} /></div>
+
     <section aria-labelledby="pv-h" class="card">
       <h2 id="pv-h">Solar arrays</h2>
       <table>
@@ -289,7 +292,8 @@
     padding: 16px;
     margin: 0;
   }
-  .cols .card:first-child {
+  .cols .card:first-of-type,
+  .cols .wide {
     grid-column: 1 / -1;
   }
 

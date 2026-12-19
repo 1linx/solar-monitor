@@ -1,5 +1,6 @@
 import { STATUS_NAMES } from '../../../collector/lux/registers.ts';
-import type { CollectorHealth, LivePayload, PvInput, Snapshot } from '#lib/types.ts';
+import type { CollectorHealth, ControlView, LivePayload, PvInput, Snapshot } from '#lib/types.ts';
+import { recentLog, sweep } from './control.ts';
 import { arrayInfo, serverConfig } from './config.ts';
 import { getDb } from './db.ts';
 
@@ -36,6 +37,7 @@ function toSnapshot(r: Row): Snapshot {
       soc: n('soc'),
       soh: n('soh'),
       w: n('p_charge') - n('p_discharge'),
+      fromGridW: n('p_rec'),
       v: o("v_bat"),
       capacityKwh: serverConfig.batteryKwh,
       kwhStored: r1((serverConfig.batteryKwh * n('soc')) / 100),
@@ -73,10 +75,25 @@ export function getLive(): LivePayload {
     lastIngest: numOf('last_ingest'),
     backlog: numOf('backlog') ?? 0,
   };
+  sweep(db, now);
+  const log = recentLog(db, 10);
+  let parsed: Pick<ControlView, 'settings' | 'active'> = { settings: null, active: null };
+  try {
+    if (get('control')?.value) parsed = JSON.parse(get('control')!.value) as typeof parsed;
+  } catch {}
+  const control: ControlView = {
+    writesEnabled: get('writes_enabled')?.value === 'true',
+    settings: parsed.settings ?? null,
+    active: parsed.active ?? null,
+    reportedAt: get('control')?.ts ?? null,
+    busy: log.some((l) => l.status === 'pending' || l.status === 'sent'),
+    log,
+  };
   return {
     now,
     snapshot: row ? toSnapshot(row) : null,
     collector,
+    control,
     error: row ? undefined : 'No readings received yet. Is the collector running and pointed at this site?',
   };
 }

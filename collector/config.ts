@@ -15,6 +15,11 @@ if (ingestUrl && !/^https:\/\//.test(ingestUrl) && !/^http:\/\/(localhost|127\.0
   throw new Error('INGEST_URL must be https:// (plain http is only allowed for localhost testing)');
 }
 
+const enableWrites = process.env.ENABLE_WRITES?.trim() === 'true';
+if (enableWrites && !process.env.LUX_INVERTER_SERIAL?.trim()) {
+  throw new Error('ENABLE_WRITES=true needs LUX_INVERTER_SERIAL, so writes are addressed to your inverter');
+}
+
 export const config = {
   host: req('LUX_HOST'),
   port: Number(process.env.LUX_PORT ?? 8000),
@@ -26,4 +31,6 @@ export const config = {
   retentionDays: Number(process.env.COLLECTOR_RETENTION_DAYS ?? 30),
   ingestUrl,
   ingestToken,
+  /** Grid-charge control (the only writes). Off unless ENABLE_WRITES=true in the collector's env. */
+  enableWrites,
 };

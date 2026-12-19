@@ -100,8 +100,29 @@ export type IngestPayload = {
     lastError: string | null;
     lastErrorAt: number | null;
     backlog: number;
+    /** Whether the collector accepts control commands (ENABLE_WRITES). */
+    writesEnabled?: boolean;
+    /** Charge settings read from the inverter, and the charge this app started (if any). */
+    control?: unknown;
   };
   readings: Reading[];
+  /** Outcomes of commands, and charges the collector ended by itself. */
+  controlEvents?: ControlEvent[];
 };
+
+export type ControlEvent = {
+  commandId: number | null;
+  at: number;
+  action: string; // charge_start | charge_stop | auto_stop
+  ok: boolean;
+  message: string;
+};
+
+/** Sent back to the collector in the ingest response. Only these two exist. */
+export type ControlCommand =
+  | { id: number; action: 'charge_start'; minutes: number; targetSoc: number; createdAt: number }
+  | { id: number; action: 'charge_stop'; createdAt: number };
+
+export type IngestResponse = { ok: true; received: number; inserted: number; commands?: ControlCommand[] };
 
 export const INGEST_MAX_ROWS = 200;

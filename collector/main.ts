@@ -3,9 +3,10 @@
  * Runs as its own process so the UI can restart without dropping the connection.
  */
 import { config } from './config.js';
+import { ChargeController, type ActiveCharge } from './control.js';
 import { openDb } from './db.js';
 import { Pusher } from './pusher.js';
-import { INSERT_READING_SQL } from './schema.js';
+import { INSERT_READING_SQL, type ControlCommand } from './schema.js';
 import { log } from './log.js';
 import { LuxClient } from './lux/client.js';
 import { DeviceFunction } from './lux/packet.js';
@@ -26,7 +27,14 @@ const setState = db.prepare(
 );
 const state = (key: string, value: string) => setState.run(key, value, Date.now());
 
-const pusher = config.ingestUrl ? new Pusher(db, config.ingestUrl, config.ingestToken!) : null;
+const getState = db.prepare('SELECT value FROM collector_state WHERE key = ?').pluck();
+
+const pusher = config.ingestUrl
+  ? new Pusher(db, config.ingestUrl, config.ingestToken!, {
+      status: () => ({ writesEnabled: config.enableWrites, control: charge.state() }),
+      onCommands: (cmds) => cmds.forEach(enqueueCommand),
+    })
+  : null;
 if (!pusher) log.warn('push: INGEST_URL not set, readings are stored locally only');
 
 // Local retention: drop raw rows older than the window, but never rows not yet pushed.
@@ -47,6 +55,79 @@ const client = new LuxClient({
   inverter: config.inverter,
   replyHeartbeats: config.replyHeartbeats,
 });
+
+// ── Grid-charge control ──────────────────────────────────────────────────────────────────────
+const charge = new ChargeController(
+  {
+    readHold: (register, count) => client.read(DeviceFunction.ReadHold, register, count),
+    writeSingle: (register, value) => client.writeSingle(register, value),
+  },
+  {
+    load: () => {
+      const v = getState.get('charge_active') as string | undefined;
+      return v ? (JSON.parse(v) as ActiveCharge) : null;
+    },
+    save: (a) => state('charge_active', a ? JSON.stringify(a) : ''),
+  },
+);
+if (config.enableWrites) log.warn('control: ENABLE_WRITES=true, grid-charge commands from the website will be carried out');
+
+/** Commands older than this are refused: a button pressed during an outage must not fire hours later. */
+const COMMAND_MAX_AGE_MS = 120_000;
+let latestSoc: number | null = null;
+let commandChain = Promise.resolve();
+
+function report(commandId: number | null, action: string, ok: boolean, message: string) {
+  (ok ? log.info : log.warn)(`control: ${action}${commandId ? ` #${commandId}` : ''}: ${message}`);
+  pusher?.report({ commandId, at: Date.now(), action, ok, message });
+}
+
+function enqueueCommand(cmd: ControlCommand) {
+  commandChain = commandChain.then(() => runCommand(cmd)).catch(() => {});
+}
+
+async function runCommand(cmd: ControlCommand) {
+  try {
+    if (!config.enableWrites) throw new Error('control is switched off on the collector (ENABLE_WRITES is not true)');
+    if (Date.now() - cmd.createdAt > COMMAND_MAX_AGE_MS) throw new Error('command expired before it reached the collector');
+    if (!client.connected) throw new Error('not connected to the inverter');
+    if (cmd.action === 'charge_start') {
+      if (latestSoc !== null && latestSoc >= cmd.targetSoc) throw new Error(`battery is already at ${latestSoc}%`);
+      report(cmd.id, cmd.action, true, await charge.start({ minutes: cmd.minutes, targetSoc: cmd.targetSoc, commandId: cmd.id }));
+    } else if (cmd.action === 'charge_stop') {
+      report(cmd.id, cmd.action, true, await charge.stop('stopped from the app'));
+    } else {
+      throw new Error(`unknown command ${(cmd as { action: string }).action}`);
+    }
+  } catch (e) {
+    report(cmd.id, cmd.action, false, (e as Error).message);
+  }
+}
+
+/** Every poll: maybe end our charge. Every minute: re-read the charge settings for the website. */
+let pollCount = 0;
+let lastAutoStopFailure = 0;
+async function controlTick() {
+  if (pollCount++ % 6 === 0) {
+    await optional('charge settings', () => charge.refresh());
+  }
+  // Cleanup runs even with writes switched off: the window repeats daily until it's cleared.
+  if (charge.state().active) {
+    await (commandChain = commandChain.then(async () => {
+      const id = charge.state().active?.commandId ?? null;
+      try {
+        const msg = await charge.tick(latestSoc);
+        if (msg) report(id, 'auto_stop', true, msg);
+      } catch (e) {
+        // keeps retrying every poll, but only reports every 10 minutes
+        if (Date.now() - lastAutoStopFailure > 600_000) {
+          lastAutoStopFailure = Date.now();
+          report(id, 'auto_stop', false, `could not end the charge, will keep trying: ${(e as Error).message}`);
+        }
+      }
+    }));
+  }
+}
 
 client.on('connected', () => {
   state('connection', 'connected');
@@ -131,6 +212,8 @@ async function poll() {
     bms_warning: b80?.bms_warning ?? null,
   });
   state('last_success', String(ts));
+  latestSoc = a.soc;
+  await controlTick();
   pusher?.kick();
   log.debug(`poll: pv ${a.p_pv}W load ${a.p_load_derived}W soc ${a.soc}% grid ${a.p_to_user - a.p_to_grid}W`);
 }
