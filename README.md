@@ -15,7 +15,8 @@ should work for other LuxPower/EG4 models that use the same dongle.
 - **Live power flow:** solar → home / battery / grid, updated every 10 s via Server-Sent Events.
 - **Today at a glance:** generation, home use, import/export, battery in/out and self-sufficiency,
   from the inverter's own energy counters.
-- **Array comparison:** PV1 vs PV2 output per installed kWp, so different orientations compare fairly.
+- **Array comparison:** the two arrays' output per installed kWp through any day, daily yield over the
+  last 30 days, and a check on which PV input each array is wired to.
 - **Battery detail:** state of charge, cell voltages and temperatures, cycle count, health.
 - **Honest status:** the app says whether data is live, catching up after an outage, or stale, and why
   (collector offline, or inverter unreachable).
@@ -168,6 +169,17 @@ seconds. Charges can't cross midnight; the page says when that shortens one.
 
 Register details are in [NOTES.md](NOTES.md#holding-registers-used-for-grid-charge-control-collectorcontrolts).
 
+### Arrays
+
+The Arrays page divides each PV input's output by its array's capacity (W/kWp and kWh/kWp), so the
+12-panel and 4-panel arrays compare like-for-like. Panel counts, orientation and tilt live in
+`src/lib/server/config.ts`; which input each array is on comes from `PV1_ARRAY` / `PV2_ARRAY`.
+
+The page also checks that mapping. Arrays at the same tilt in the same place should land within about
+2× of each other per kWp, so if the inverter's lifetime totals only make sense with PV1 and PV2 swapped,
+it says so and gives the settings to change. It also shows when in the day each input's output is
+centred: the earlier one faces further east.
+
 ### Data retention
 
 The website keeps four levels of detail, so the database stays small while years of history survive:
@@ -190,7 +202,8 @@ shrinking.
 - [x] Live page, push to remote site, installable PWA
 - [x] Password + authenticator-app 2FA
 - [x] Rollups and retention on the server (raw 30 d → 5-min 2 y → hourly and daily forever)
-- [ ] Today (stacked day chart + SOC), Arrays (PV1 vs PV2 per kWp), History (daily/monthly kWh)
+- [x] Arrays: both arrays per kWp, daily yield, PV1/PV2 wiring check
+- [ ] Today (stacked day chart + SOC), History (daily/monthly kWh)
 - [x] Grid charge on demand behind `ENABLE_WRITES`: allow-listed registers, a confirmation step and
       a permanent log, queued on the server and picked up by the collector (no inbound connections)
 - [x] Scheduled charges for Octopus free-electricity and low-use hours, run by the collector

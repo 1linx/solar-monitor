@@ -17,7 +17,7 @@
     { href: '/', label: 'Live', ready: true },
     { href: '/today', label: 'Today', ready: false },
     { href: '/schedule', label: 'Schedule', ready: true },
-    { href: '/arrays', label: 'Arrays', ready: false },
+    { href: '/arrays', label: 'Arrays', ready: true },
     { href: '/history', label: 'History', ready: false },
   ];
 </script>
@@ -62,6 +62,9 @@
     --solar: #e76624; /* slot 2 orange */
     --battery: #00a888; /* slot 3 aqua */
     --home: #d28e05; /* slot 4 yellow */
+    /* Arrays page: the two PV arrays (slot 2 orange + slot 7 violet, validated as a pair in both modes) */
+    --array-a: #e76624;
+    --array-b: #9887ef;
     --good: #0aac23;
     --warning: #fbb315;
     --critical: #dc3c3d;
@@ -83,6 +86,8 @@
       --solar: #f47230;
       --battery: #00b894;
       --home: #f2a600;
+      --array-a: #f47230;
+      --array-b: #6a4ce2;
     }
   }
   :global(body) {
