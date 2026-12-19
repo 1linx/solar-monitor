@@ -1,10 +1,12 @@
 import { redirect } from '@sveltejs/kit';
 import type { Handle } from '@sveltejs/kit/hooks';
 import { getDb } from '#lib/server/db.ts';
+import { startMaintenance } from '#lib/server/maintenance.ts';
 import { authConfig, isAuthenticated } from '#lib/server/session.ts';
 
 // Open the database (and apply migrations) at startup rather than on the first request.
 getDb();
+startMaintenance();
 if (!authConfig()) {
   console.error(
     'AUTH NOT CONFIGURED: APP_PASSWORD_HASH, SESSION_SECRET (32+ chars) and TOTP_SECRET are required. Serving no data until they are set.',

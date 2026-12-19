@@ -4,6 +4,7 @@ import { INGEST_MAX_ROWS, INSERT_READING_SQL, validateReading, type Reading } fr
 import { safeEqual } from '#lib/server/auth.ts';
 import { serverConfig } from '#lib/server/config.ts';
 import { getDb } from '#lib/server/db.ts';
+import { markDirty } from '#lib/server/rollup.ts';
 
 /**
  * Collector → web. Bearer-token authenticated, idempotent (INSERT OR IGNORE on ts),
@@ -46,7 +47,14 @@ export const POST: RequestHandler = async ({ request }) => {
   const now = Date.now();
   let inserted = 0;
   db.transaction(() => {
-    for (const r of rows) inserted += insert.run(r).changes;
+    let oldest = Infinity;
+    for (const r of rows) {
+      if (insert.run(r).changes) {
+        inserted++;
+        oldest = Math.min(oldest, r.ts);
+      }
+    }
+    if (inserted) markDirty(db, oldest); // summaries from here on need rebuilding
     setState.run('last_ingest', String(now), now);
     setState.run('connection', str(c.connection) ?? 'unknown', now);
     if (num(c.lastSuccess) !== null) setState.run('last_success', String(num(c.lastSuccess)), now);

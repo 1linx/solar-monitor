@@ -129,12 +129,28 @@ All settings are environment variables, documented in **[.env.example](.env.exam
 (serials, IPs, tokens, password hash) belong only in your local `.env`, in Portainer's stack
 environment, or in the server's `.env`. Never commit them.
 
+### Data retention
+
+The website keeps four levels of detail, so the database stays small while years of history survive:
+
+| Table | Detail | Kept | Size |
+|---|---|---|---|
+| `readings` | every ~10 s reading | 30 days (`RETAIN_RAW_DAYS`) | ~60 MB |
+| `readings_5min` | 5-minute avg / min / max | 2 years (`RETAIN_5MIN_DAYS`) | ~20 MB |
+| `readings_1h` | hourly avg / min / max | forever (`RETAIN_HOURLY_DAYS=0`) | ~1 MB/year |
+| `readings_daily` | per day (Europe/London): the inverter's own kWh counters, SOC range, peaks | forever | ~150 KB/year |
+
+Summaries are rebuilt every 5 minutes from new raw readings, including late ones the collector
+back-fills after an outage. Old data is deleted hourly, but never while the collector is catching up
+or before it has been summarised. SQLite reuses the freed space, so the file levels off rather than
+shrinking.
+
 ## Roadmap
 
 - [x] Local protocol client, collector, SQLite storage
 - [x] Live page, push to remote site, installable PWA
 - [x] Password + authenticator-app 2FA
-- [ ] 5-minute rollups and retention on the server
+- [x] Rollups and retention on the server (raw 30 d → 5-min 2 y → hourly and daily forever)
 - [ ] Today (stacked day chart + SOC), Arrays (PV1 vs PV2 per kWp), History (daily/monthly kWh)
 - [ ] Writes behind `ENABLE_WRITES`: an allow-list of registers, a confirmation step and an audit log,
       queued on the server and picked up by the collector (no inbound connections at home)

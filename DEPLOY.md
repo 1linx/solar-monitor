@@ -91,7 +91,9 @@ curl -I localhost:3040             # 303 → /login means it's up
 curl localhost:3040/healthz        # ok
 ```
 
-Migrations run automatically on startup.
+Migrations run automatically on startup. The PM2 log should also show the retention in force:
+`maintenance: raw 30 d, 5-min 730 d, hourly ∞ d, daily ∞`. To change it, add `RETAIN_RAW_DAYS`,
+`RETAIN_5MIN_DAYS` or `RETAIN_HOURLY_DAYS` to `.env` (see `.env.example`) and restart.
 
 ### Reverse proxy (HTTPS)
 
