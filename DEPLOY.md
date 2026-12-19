@@ -35,8 +35,8 @@ npm ci          # may compile better-sqlite3: needs make + g++ (already on the b
 The database lives **outside** the repo, so deploys can never touch it:
 
 ```sh
-sudo mkdir -p /var/lib/solar-monitor
-sudo chown $USER /var/lib/solar-monitor
+mkdir -p /home/apps/solar-monitor-data   # same place as the other apps' data
+# if /home/apps isn't yours: sudo mkdir -p … && sudo chown $USER /home/apps/solar-monitor-data
 ```
 
 Generate the secrets **on the server** (so they never leave it):
@@ -67,7 +67,7 @@ If you run it again, the new secret replaces the old one once you put it in `.en
 Create `~/solar-monitor/.env`:
 
 ```sh
-WEB_DB_PATH=/var/lib/solar-monitor/web.db
+WEB_DB_PATH=/home/apps/solar-monitor-data/web.db
 PORT=3040                                   # free port for PM2 (check `pm2 list` / `ss -ltnp`)
 ORIGIN=https://solar.example.com            # exact public URL, or login is rejected as cross-site
 ADDRESS_HEADER=X-Forwarded-For              # real client IP for login throttling (behind the proxy)
@@ -137,7 +137,7 @@ curl -I localhost:3040
 sudo tee /etc/cron.daily/backup-solar-monitor <<'EOF'
 #!/bin/sh
 mkdir -p /var/backups/solar-monitor
-sqlite3 /var/lib/solar-monitor/web.db ".backup /var/backups/solar-monitor/web-$(date +%F).db"
+sqlite3 /home/apps/solar-monitor-data/web.db ".backup /var/backups/solar-monitor/web-$(date +%F).db"
 find /var/backups/solar-monitor -name 'web-*.db' -mtime +30 -delete
 EOF
 sudo chmod +x /etc/cron.daily/backup-solar-monitor
