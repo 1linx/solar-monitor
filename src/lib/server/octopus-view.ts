@@ -1,7 +1,8 @@
 /** Numbers for the Octopus page, from the synced tables (octopus.ts). */
 import type Database from 'better-sqlite3';
 import { londonDay, londonHHMM, londonMidnight, nextLondonDay } from '#lib/london.ts';
-import { EVENT_LENGTHS } from '#lib/schedule.ts';
+import { validLength } from '#lib/schedule.ts';
+import { eventKind } from './octoplus-auto.ts';
 import { getState, rateAt, type OctopusAccount, type TariffInfo } from './octopus.ts';
 
 export interface Money {
@@ -31,6 +32,8 @@ export interface OctopusEvent {
   scheduled: string | null;
   /** Can be added to the Schedule as-is (length the planner supports, not started, not already in). */
   addable: boolean;
+  /** What the automatic scheduling did with it, when it first appeared. */
+  auto: { result: string; message: string | null } | null;
 }
 
 const zero = (): Money => ({ importKwh: 0, importPence: 0, standingPence: 0, exportKwh: 0, exportPence: 0, netPence: 0, days: 0 });
@@ -149,11 +152,20 @@ export function octopusView(db: Database.Database, now = Date.now()) {
   }
 
   const evRows = db
-    .prepare('SELECT code, campaign, name, start_at, end_at, participant FROM octopus_events ORDER BY start_at DESC LIMIT 60')
-    .all() as { code: string; campaign: string; name: string; start_at: number; end_at: number; participant: number }[];
-  const schedStatus = db.prepare("SELECT status FROM schedule WHERE kind = 'free' AND event_start = ? AND event_end = ? AND status != 'cancelled' ORDER BY id DESC LIMIT 1").pluck();
+    .prepare('SELECT code, campaign, name, start_at, end_at, participant, auto_result, auto_message FROM octopus_events ORDER BY start_at DESC LIMIT 60')
+    .all() as {
+    code: string;
+    campaign: string;
+    name: string;
+    start_at: number;
+    end_at: number;
+    participant: number;
+    auto_result: string | null;
+    auto_message: string | null;
+  }[];
+  const schedStatus = db.prepare("SELECT status FROM schedule WHERE kind = ? AND event_start = ? AND event_end = ? AND status != 'cancelled' ORDER BY id DESC LIMIT 1").pluck();
   const events: OctopusEvent[] = evRows.map((e) => {
-    const scheduled = (schedStatus.get(e.start_at, e.end_at) as string | undefined) ?? null;
+    const scheduled = (schedStatus.get(eventKind(e.campaign), e.start_at, e.end_at) as string | undefined) ?? null;
     const minutes = (e.end_at - e.start_at) / 60_000;
     return {
       code: e.code,
@@ -163,7 +175,8 @@ export function octopusView(db: Database.Database, now = Date.now()) {
       endAt: e.end_at,
       participant: !!e.participant,
       scheduled,
-      addable: !scheduled && e.start_at > now && (EVENT_LENGTHS as readonly number[]).includes(minutes) && londonDay(e.start_at) === londonDay(e.end_at - 1),
+      addable: !scheduled && e.start_at > now && validLength(minutes) && londonDay(e.start_at) === londonDay(e.end_at - 1),
+      auto: e.auto_result && e.auto_result !== 'past' ? { result: e.auto_result, message: e.auto_message } : null,
     };
   });
 
@@ -181,9 +194,4 @@ export function octopusView(db: Database.Database, now = Date.now()) {
     upcoming: events.filter((e) => e.endAt > now).sort((a, b) => a.startAt - b.startAt),
     past: events.filter((e) => e.endAt <= now).slice(0, 8),
   };
-}
-
-/** Schedule input for an Octopus event (free electricity). */
-export function eventToSchedule(e: { startAt: number; endAt: number }) {
-  return { kind: 'free', day: londonDay(e.startAt), time: londonHHMM(e.startAt), minutes: Math.round((e.endAt - e.startAt) / 60_000) };
 }

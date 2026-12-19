@@ -59,7 +59,9 @@ describe('planEvent', () => {
   it('rejects the past, nonsense and too-far-ahead', () => {
     expect(planEvent('free', '2026-12-19', '08:00', 60, NOW)).toMatchObject({ ok: false, error: expect.stringContaining('passed') });
     expect(planEvent('low', '2026-12-19', '10:02', 60, NOW).ok).toBe(false);
-    expect(planEvent('free', '2026-12-20', '13:00', 45, NOW).ok).toBe(false);
+    expect(planEvent('free', '2026-12-20', '13:00', 10, NOW).ok).toBe(false);
+    expect(planEvent('free', '2026-12-20', '13:00', 300, NOW).ok).toBe(false);
+    expect(planEvent('free', '2026-12-20', '13:00', 45, NOW).ok).toBe(true); // Octopus events can be any length
     expect(planEvent('free', 'tomorrow', '13:00', 60, NOW).ok).toBe(false);
     expect(planEvent('nap' as never, '2026-12-20', '13:00', 60, NOW).ok).toBe(false);
     expect(planEvent('free', '2027-03-01', '13:00', 60, NOW).ok).toBe(false);

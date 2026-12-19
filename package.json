@@ -17,7 +17,8 @@
     "start": "node build",
     "hash-password": "tsx scripts/hash-password.ts",
     "secret": "node -e \"console.log(require('crypto').randomBytes(32).toString('base64url'))\"",
-    "totp-setup": "tsx scripts/totp-setup.ts"
+    "totp-setup": "tsx scripts/totp-setup.ts",
+    "vapid-keys": "tsx scripts/vapid-keys.ts"
   },
   "devDependencies": {
     "@sveltejs/adapter-node": "^6.0.7",
@@ -35,7 +36,8 @@
   },
   "dependencies": {
     "better-sqlite3": "^13.2.0",
-    "tsx": "^4.23.16"
+    "tsx": "^4.23.16",
+    "web-push": "^4.0.0"
   },
   "imports": {
     "#lib": "./src/lib",

@@ -16,7 +16,11 @@ export type EventKind = 'free' | 'low';
 
 /** ~6.4 kWh at ~3.4 kW is under 2 h from empty; 2½ h leaves room for the slow top end. */
 export const LOW_USE_LEAD_MIN = 150;
+/** Lengths offered on the Schedule page. Octopus events of any length in between are fine too. */
 export const EVENT_LENGTHS = [30, 60, 120, 180] as const;
+export const MIN_EVENT_MIN = 15;
+export const MAX_EVENT_MIN = 240;
+export const validLength = (m: number) => Number.isInteger(m) && m >= MIN_EVENT_MIN && m <= MAX_EVENT_MIN;
 export const MAX_DAYS_AHEAD = 60;
 
 const MIN = 60_000;
@@ -28,7 +32,7 @@ export type Plan =
 export function planEvent(kind: EventKind, day: string, time: string, minutes: number, now = Date.now()): Plan {
   if (kind !== 'free' && kind !== 'low') return { ok: false, error: 'Choose free electricity or low-use hour.' };
   if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || !/^\d{2}:\d{2}$/.test(time)) return { ok: false, error: 'Enter a date and a start time.' };
-  if (!(EVENT_LENGTHS as readonly number[]).includes(minutes)) return { ok: false, error: 'Choose how long it lasts.' };
+  if (!validLength(minutes)) return { ok: false, error: 'Choose how long it lasts.' };
 
   const eventStart = londonTime(day, time);
   const eventEnd = eventStart + minutes * MIN;

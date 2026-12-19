@@ -1,6 +1,7 @@
 <script lang="ts">
   import { enhance } from '$app/forms';
   import MirrorBars from '#lib/components/MirrorBars.svelte';
+  import PushToggle from '#lib/components/PushToggle.svelte';
   import type { Tick } from '#lib/components/LineChart.svelte';
   import { londonHHMM } from '#lib/london.ts';
   import { fmtAgo } from '#lib/format.ts';
@@ -244,6 +245,7 @@
 
   <section class="card" aria-labelledby="ev-h">
     <h2 id="ev-h">Octoplus events</h2>
+    <p class="fine first">New events are added to the schedule automatically as soon as they appear (checked every 30 minutes).</p>
     {#if data.upcoming.length}
       <ul class="events">
         {#each data.upcoming as e (e.code)}
@@ -251,6 +253,8 @@
             <div class="ev">
               <strong>{dayFmt.format(e.startAt)} {span(e.startAt, e.endAt)}</strong>
               <span class="meta">{e.name}{e.participant ? ' · joined' : ''}</span>
+              {#if !e.scheduled && e.auto?.result === 'failed'}<span class="meta">Couldn’t add it automatically: {e.auto.message}</span>{/if}
+              {#if !e.scheduled && e.auto && e.auto.result !== 'failed'}<span class="meta">Removed from the schedule</span>{/if}
             </div>
             {#if e.scheduled}
               <span class="tag">{STATUS[e.scheduled] ?? e.scheduled}</span>
@@ -278,10 +282,10 @@
       {#if !data.writesEnabled}<p class="fine">Control is switched off on the collector, so scheduled charges won't run until it's on.</p>{/if}
     {:else}
       <p class="empty">
-        No upcoming events. Octopus announces free electricity sessions a day or two ahead; they show up here within 30 minutes, ready to add
-        to the schedule.
+        No upcoming events. Octopus announces free electricity sessions a day or two ahead; they show up here within 30 minutes.
       </p>
     {/if}
+    <PushToggle publicKey={data.push.publicKey} devices={data.push.devices} />
     {#if data.past.length}
       <details>
         <summary>Past events</summary>
@@ -523,6 +527,9 @@
     color: var(--text-secondary);
     margin: 10px 0 0;
     line-height: 1.45;
+  }
+  .fine.first {
+    margin: 4px 0 0;
   }
   .empty {
     color: var(--text-secondary);

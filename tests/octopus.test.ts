@@ -4,7 +4,8 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { migrate } from '../collector/db.ts';
 import { londonMidnight } from '../src/lib/london.ts';
 import { OctopusClient, getState, priceHalfhours, productCode, rateAt, syncOctopus, type OctopusAccount } from '../src/lib/server/octopus.ts';
-import { dailyMoney, eventToSchedule, latestFullDay, octopusView } from '../src/lib/server/octopus-view.ts';
+import { eventToSchedule } from '../src/lib/server/octoplus-auto.ts';
+import { dailyMoney, latestFullDay, octopusView } from '../src/lib/server/octopus-view.ts';
 
 const HOUR = 3_600_000;
 const HH = 30 * 60_000;
@@ -131,12 +132,14 @@ describe('events → schedule', () => {
     const now = Date.UTC(2026, 5, 1, 9);
     const ins = db.prepare("INSERT INTO octopus_events (code, campaign, name, start_at, end_at, participant, updated_at) VALUES (?, 'free_electricity', ?, ?, ?, 0, 0)");
     ins.run('E1', 'One hour', Date.UTC(2026, 5, 2, 12), Date.UTC(2026, 5, 2, 13));
-    ins.run('E2', 'Odd length', Date.UTC(2026, 5, 3, 12), Date.UTC(2026, 5, 3, 13, 15));
+    ins.run('E2', 'Too long', Date.UTC(2026, 5, 3, 12), Date.UTC(2026, 5, 3, 17));
+    ins.run('E4', 'Odd length', Date.UTC(2026, 5, 4, 12), Date.UTC(2026, 5, 4, 13, 15));
     ins.run('E3', 'Past', Date.UTC(2026, 4, 1, 12), Date.UTC(2026, 4, 1, 13));
     const v = octopusView(db, now);
     expect(v.upcoming.map((e) => [e.code, e.addable])).toEqual([
       ['E1', true],
       ['E2', false],
+      ['E4', true],
     ]);
     expect(v.past.map((e) => e.code)).toEqual(['E3']);
     // 12:00 UTC in June is 13:00 BST

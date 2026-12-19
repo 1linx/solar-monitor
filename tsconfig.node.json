@@ -11,5 +11,5 @@
     "noEmit": true,
     "allowImportingTsExtensions": true
   },
-  "include": ["collector", "scripts", "tests"]
+  "include": ["collector", "scripts", "tests", "src/lib/server/web-push.d.ts"]
 }

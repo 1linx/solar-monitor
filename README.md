@@ -21,7 +21,8 @@ should work for other LuxPower/EG4 models that use the same dongle.
   last 30 days, and a check on which PV input each array is wired to.
 - **Octopus:** your tariff, account balance and what electricity cost (bought, standing charge, earned
   from export) by day and month, from the smart meter; a meter-vs-inverter check; and Octoplus free
-  electricity sessions, each one a tap away from being added to the charge schedule.
+  electricity sessions, added to the charge schedule automatically as soon as they're announced.
+- **Push notifications:** your phone hears when a new Octoplus event appears and what was scheduled.
 - **Battery detail:** state of charge, cell voltages and temperatures, cycle count, health.
 - **Honest status:** the app says whether data is live, catching up after an outage, or stale, and why
   (collector offline, or inverter unreachable).
@@ -109,6 +110,7 @@ npm run collector            # in a second terminal
 | `npm run -s secret` | Generate a random token |
 | `npm run -s hash-password` | Generate `APP_PASSWORD_HASH` |
 | `npm run -s totp-setup` | Register an authenticator app → `TOTP_SECRET` |
+| `npm run -s vapid-keys` | Generate the push notification keys → `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` |
 
 Stop the collector before running `read-once` or `probe`, so only one client talks to the dongle.
 
@@ -193,8 +195,20 @@ your balance and Octoplus status, and events from your flexibility campaigns (fr
 sessions). Costs are worked out at the rate in force for each half-hour, VAT included. Your account
 number, MPANs and meter serials are looked up from the key and kept only in the database.
 
-An upcoming free electricity session gets a "Charge for this" button that adds it to the Schedule.
+Every new event is added to the Schedule automatically the first time a sync sees it: free
+electricity sessions charge during the session, Saving Sessions charge in the hours before. Each event
+is handled once, so removing one from the Schedule is respected. If one can't be added (it overlaps
+another, say), the Octopus page says why and offers the button to add it by hand.
 Smart-meter data reaches Octopus a day or so late, so the Octopus page always trails the Today page.
+
+### Notifications
+
+With `VAPID_PUBLIC_KEY` and `VAPID_PRIVATE_KEY` set (`npm run -s vapid-keys`), the Octopus page has a
+**Turn on** button for notifications on each device. Each new Octoplus event then sends one: the time
+of the event and what was scheduled, or why it couldn't be. Tapping it opens the Schedule.
+Messages go through Apple's, Google's or Mozilla's push service, encrypted so only your device can
+read them; the server only sends to those services. On iPhone this needs iOS 16.4 or later, and the
+app must be added to the Home Screen first.
 
 ### Data retention
 
@@ -225,7 +239,7 @@ shrinking.
       a permanent log, queued on the server and picked up by the collector (no inbound connections)
 - [x] Scheduled charges for Octopus free-electricity and low-use hours, run by the collector
 - [x] Octopus: meter data and costs, tariffs, balance, free electricity sessions → one-tap scheduling
-- [ ] Add Octopus free electricity sessions to the schedule automatically
+- [x] Add Octopus events to the schedule automatically, with push notifications
 - [ ] Tariff awareness (e.g. Octopus Agile) for cheap-rate charging
 
 ## Credits

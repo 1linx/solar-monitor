@@ -10,6 +10,7 @@
  * no longer exists; `customerFlexibilityCampaignEvents` with a campaign slug (e.g. free_electricity) does.
  */
 import type Database from 'better-sqlite3';
+import { handleNewEvents, notifyEvents, type HandledEvent } from './octoplus-auto.ts';
 
 const REST = 'https://api.octopus.energy/v1';
 const GRAPHQL = 'https://api.octopus.energy/v1/graphql/';
@@ -50,6 +51,8 @@ export interface SyncResult {
   error?: string;
   halfhours: number;
   events: number;
+  /** New events this sync added to the schedule (or couldn't). */
+  handled: HandledEvent[];
 }
 
 /** E-1R-OE-FIX-18M-26-09-11-N → OE-FIX-18M-26-09-11 */
@@ -331,7 +334,7 @@ export async function syncOctopus(db: Database.Database, client: OctopusClient, 
   } catch (e) {
     const error = (e as Error).message;
     setState(db, 'sync', { ok: false, error, at: now }, now);
-    return { ok: false, error, halfhours: 0, events: 0 };
+    return { ok: false, error, halfhours: 0, events: 0, handled: [] };
   }
   const step = async (name: string, fn: () => Promise<unknown>) => {
     try {
@@ -345,10 +348,17 @@ export async function syncOctopus(db: Database.Database, client: OctopusClient, 
   priceHalfhours(db, acct);
   await step('tariff', () => syncTariffs(db, client, acct, now));
   await step('events', async () => (events = await syncEvents(db, client, acct, now)));
+  // New events go straight into the schedule, then out as notifications (never fails the sync).
+  const handled = handleNewEvents(db, now);
+  try {
+    await notifyEvents(db, handled, now);
+  } catch (e) {
+    console.error('push: sending failed:', e);
+  }
   await step('balance', () => syncBalance(db, client, acct, now));
   const ok = errors.length === 0;
   setState(db, 'sync', { ok, error: errors.join('; ') || null, at: now }, now);
-  return { ok, error: errors.join('; ') || undefined, halfhours, events };
+  return { ok, error: errors.join('; ') || undefined, halfhours, events, handled };
 }
 
 export { HALF_HOUR };

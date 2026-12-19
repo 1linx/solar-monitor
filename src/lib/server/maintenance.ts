@@ -57,6 +57,7 @@ export function startOctopusSync() {
       const r = await syncOctopus(getDb(), client);
       if (!r.ok) console.warn(`octopus: sync problem: ${r.error}`);
       else if (r.halfhours) console.log(`octopus: ${r.halfhours} new half-hour reading(s)`);
+      for (const h of r.handled) console.log(`octopus: new event ${h.code}: ${h.result}, ${h.message}`);
     } catch (e) {
       console.error('octopus: sync failed:', e);
     } finally {

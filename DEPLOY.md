@@ -80,7 +80,13 @@ SESSION_DAYS=30                             # how long a device stays signed in
 PV1_ARRAY=B                                 # see NOTES.md: PV2 is most likely the 12-panel array
 PV2_ARRAY=A
 OCTOPUS_API_KEY=<optional>                  # Octopus dashboard → Developer settings; powers the Octopus page
+VAPID_PUBLIC_KEY=<optional>                 # npm run -s vapid-keys: push notifications for new Octoplus events
+VAPID_PRIVATE_KEY=<optional>
 ```
+
+Generate the notification keys once (`npm run -s vapid-keys` prints both lines). Changing them later
+means turning notifications on again on each phone. Notifications are signed with `ORIGIN` as the
+contact address, so it must be the real `https://` address.
 
 ### Build and run
 
@@ -250,6 +256,11 @@ how old the data is. **Sign out** also deletes that offline copy from the device
 On iPhone the installed app has its own cookie storage, separate from Safari, so sign in once inside the
 installed app.
 
+**Notifications:** in the installed app, open **Octopus** and tap **Turn on** under Octoplus events, then
+**Allow**. **Send a test** checks it end to end. On iPhone this only works from the Home Screen app
+(iOS 16.4+), not from a Safari tab. To stop them, tap **Turn off**, or turn them off for the app in the
+phone's Settings → Notifications.
+
 ---
 
 ## Security summary
@@ -262,6 +273,8 @@ installed app.
 - **Headers:** strict Content-Security-Policy (scripts from this origin only, nonce-locked), HSTS,
   `X-Frame-Options: DENY`, no-store on every logged-in page.
 - **Ingest:** a 256-bit bearer token, compared in constant time; strict per-field validation; batch size cap.
+- **Notifications:** sign-up needs a session and a same-origin request; the server only ever sends to
+  Apple, Google, Mozilla and Microsoft push services, and messages are encrypted to each device.
 - **Home network:** no inbound ports. The NAS only makes outgoing HTTPS requests.
 
 ---
