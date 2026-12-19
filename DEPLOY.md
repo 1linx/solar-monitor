@@ -68,7 +68,7 @@ Create `~/solar-monitor/.env`:
 
 ```sh
 WEB_DB_PATH=/var/lib/solar-monitor/web.db
-PORT=9090                                   # any free port: check `pm2 list` / `ss -ltnp`
+PORT=3040                                   # free port for PM2 (check `pm2 list` / `ss -ltnp`)
 ORIGIN=https://solar.example.com            # exact public URL, or login is rejected as cross-site
 ADDRESS_HEADER=X-Forwarded-For              # real client IP for login throttling (behind the proxy)
 XFF_DEPTH=1
@@ -87,8 +87,8 @@ PV2_ARRAY=A
 npm run build
 pm2 start ecosystem.config.cjs     # name: solar-monitor, fork mode, reads .env via --env-file
 pm2 save
-curl -I localhost:9090             # 303 → /login means it's up
-curl localhost:9090/healthz        # ok
+curl -I localhost:3040             # 303 → /login means it's up
+curl localhost:3040/healthz        # ok
 ```
 
 Migrations run automatically on startup.
@@ -99,7 +99,7 @@ Migrations run automatically on startup.
 
 ```
 solar.example.com {
-	reverse_proxy localhost:9090
+	reverse_proxy localhost:3040
 }
 ```
 
@@ -108,7 +108,7 @@ timeouts are still needed:
 
 ```nginx
 location / {
-    proxy_pass http://127.0.0.1:9090;
+    proxy_pass http://127.0.0.1:3040;
     proxy_set_header Host $host;
     proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
     proxy_set_header X-Forwarded-Proto $scheme;
@@ -128,7 +128,7 @@ git pull --ff-only
 npm ci                     # only if package-lock.json changed
 npm run build
 pm2 restart solar-monitor --update-env
-curl -I localhost:9090
+curl -I localhost:3040
 ```
 
 ### Backups
