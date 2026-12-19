@@ -3,7 +3,7 @@
  * Runs as its own process so the UI can restart without dropping the connection.
  */
 import { config } from './config.js';
-import { ChargeController, type ActiveCharge } from './control.js';
+import { ChargeController, type OwnedCharge, type Persisted, type ScheduleItem } from './control.js';
 import { openDb } from './db.js';
 import { Pusher } from './pusher.js';
 import { INSERT_READING_SQL, type ControlCommand } from './schema.js';
@@ -33,6 +33,10 @@ const pusher = config.ingestUrl
   ? new Pusher(db, config.ingestUrl, config.ingestToken!, {
       status: () => ({ writesEnabled: config.enableWrites, control: charge.state() }),
       onCommands: (cmds) => cmds.forEach(enqueueCommand),
+      onSchedule: (items) => {
+        plan = items;
+        state('charge_schedule', JSON.stringify(items));
+      },
     })
   : null;
 if (!pusher) log.warn('push: INGEST_URL not set, readings are stored locally only');
@@ -65,11 +69,31 @@ const charge = new ChargeController(
   {
     load: () => {
       const v = getState.get('charge_active') as string | undefined;
-      return v ? (JSON.parse(v) as ActiveCharge) : null;
+      if (!v) return null;
+      const parsed = JSON.parse(v) as Persisted | (Omit<OwnedCharge, 'key' | 'kind'> & { restore: Persisted['restore'] });
+      if ('owned' in parsed) return parsed;
+      // A manual charge saved by the previous version: carry it over so it still gets cleaned up.
+      const { restore, ...old } = parsed;
+      return {
+        owned: [{ ...old, key: 'manual', kind: 'manual', stopAtTarget: true, scheduleId: null, startsAt: (old as { startedAt?: number }).startedAt ?? Date.now() }],
+        restore,
+        socSet: old.targetSoc,
+        handled: [],
+      };
     },
-    save: (a) => state('charge_active', a ? JSON.stringify(a) : ''),
+    save: (p) => state('charge_active', JSON.stringify(p)),
   },
 );
+
+/** Planned charges from the website, kept locally so they still run if the internet is down. */
+let plan: ScheduleItem[] | null = (() => {
+  try {
+    const v = getState.get('charge_schedule') as string | undefined;
+    return v ? (JSON.parse(v) as ScheduleItem[]) : null; // null = never received: don't cancel anything
+  } catch {
+    return null;
+  }
+})();
 if (config.enableWrites) log.warn('control: ENABLE_WRITES=true, grid-charge commands from the website will be carried out');
 
 /** Commands older than this are refused: a button pressed during an outage must not fire hours later. */
@@ -77,9 +101,10 @@ const COMMAND_MAX_AGE_MS = 120_000;
 let latestSoc: number | null = null;
 let commandChain = Promise.resolve();
 
-function report(commandId: number | null, action: string, ok: boolean, message: string) {
-  (ok ? log.info : log.warn)(`control: ${action}${commandId ? ` #${commandId}` : ''}: ${message}`);
-  pusher?.report({ commandId, at: Date.now(), action, ok, message });
+function report(commandId: number | null, action: string, ok: boolean, message: string, scheduleId: number | null = null) {
+  const ref = commandId ? ` #${commandId}` : scheduleId ? ` schedule #${scheduleId}` : '';
+  (ok ? log.info : log.warn)(`control: ${action}${ref}: ${message}`);
+  pusher?.report({ commandId, scheduleId, at: Date.now(), action, ok, message });
 }
 
 function enqueueCommand(cmd: ControlCommand) {
@@ -104,29 +129,32 @@ async function runCommand(cmd: ControlCommand) {
   }
 }
 
-/** Every poll: maybe end our charge. Every minute: re-read the charge settings for the website. */
+/**
+ * Every poll: end charges whose time is up, arm scheduled ones that are about to start.
+ * Every minute: re-read the charge settings for the website.
+ */
 let pollCount = 0;
-let lastAutoStopFailure = 0;
+let lastTickFailure = 0;
 async function controlTick() {
   if (pollCount++ % 6 === 0) {
     await optional('charge settings', () => charge.refresh());
   }
-  // Cleanup runs even with writes switched off: the window repeats daily until it's cleared.
-  if (charge.state().active) {
-    await (commandChain = commandChain.then(async () => {
-      const id = charge.state().active?.commandId ?? null;
-      try {
-        const msg = await charge.tick(latestSoc);
-        if (msg) report(id, 'auto_stop', true, msg);
-      } catch (e) {
-        // keeps retrying every poll, but only reports every 10 minutes
-        if (Date.now() - lastAutoStopFailure > 600_000) {
-          lastAutoStopFailure = Date.now();
-          report(id, 'auto_stop', false, `could not end the charge, will keep trying: ${(e as Error).message}`);
-        }
+  // Cleanup runs even with writes switched off (a window repeats daily until it's cleared);
+  // arming new scheduled charges only with writes on.
+  if (!charge.state().owned.length && !plan?.length) return;
+  await (commandChain = commandChain.then(async () => {
+    try {
+      for (const o of await charge.tick(latestSoc, plan, config.enableWrites)) {
+        report(o.commandId, o.action, o.ok, o.message, o.scheduleId);
       }
-    }));
-  }
+    } catch (e) {
+      // keeps retrying every poll, but only reports every 10 minutes
+      if (Date.now() - lastTickFailure > 600_000) {
+        lastTickFailure = Date.now();
+        report(null, 'auto_stop', false, `could not end a charge, will keep trying: ${(e as Error).message}`);
+      }
+    }
+  }));
 }
 
 client.on('connected', () => {

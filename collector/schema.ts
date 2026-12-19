@@ -112,8 +112,11 @@ export type IngestPayload = {
 
 export type ControlEvent = {
   commandId: number | null;
+  /** Set for scheduled charges. */
+  scheduleId?: number | null;
   at: number;
-  action: string; // charge_start | charge_stop | auto_stop
+  /** charge_start | charge_stop | auto_stop | schedule_start | schedule_end | schedule_cancel | schedule_fail | schedule_missed */
+  action: string;
   ok: boolean;
   message: string;
 };
@@ -123,6 +126,17 @@ export type ControlCommand =
   | { id: number; action: 'charge_start'; minutes: number; targetSoc: number; createdAt: number }
   | { id: number; action: 'charge_stop'; createdAt: number };
 
-export type IngestResponse = { ok: true; received: number; inserted: number; commands?: ControlCommand[] };
+/** A planned charge (free hour / low-use hour), as sent to the collector. Times are epoch ms. */
+export type { ScheduleItem } from './control.js';
+import type { ScheduleItem } from './control.js';
+
+export type IngestResponse = {
+  ok: true;
+  received: number;
+  inserted: number;
+  commands?: ControlCommand[];
+  /** Every upcoming planned charge. The collector replaces its copy with this list. */
+  schedule?: ScheduleItem[];
+};
 
 export const INGEST_MAX_ROWS = 200;

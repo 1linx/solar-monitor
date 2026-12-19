@@ -1,4 +1,5 @@
-import type { ActiveCharge, ChargeSettings } from '../../collector/control.ts';
+import type { ActiveCharge, ChargeSettings, OwnedCharge } from '../../collector/control.ts';
+import type { EventKind } from './schedule.ts';
 
 export type PvInput = {
   input: 'PV1' | 'PV2';
@@ -70,6 +71,8 @@ export type ControlView = {
   /** Charge settings as last read from the inverter, and the charge this app started (if any). */
   settings: ChargeSettings | null;
   active: ActiveCharge | null;
+  /** Every window the app currently owns (manual and scheduled charges). */
+  owned: OwnedCharge[];
   /** When the collector last reported them. */
   reportedAt: number | null;
   /** A command is waiting for the collector or its result. */
@@ -83,4 +86,15 @@ export type LivePayload = {
   collector: CollectorHealth;
   control: ControlView;
   error?: string;
+};
+
+export type ScheduledEvent = {
+  id: number;
+  kind: EventKind;
+  eventStart: number;
+  eventEnd: number;
+  chargeStart: number;
+  chargeEnd: number;
+  status: 'scheduled' | 'charging' | 'done' | 'missed' | 'cancelled';
+  message: string | null;
 };

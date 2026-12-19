@@ -174,6 +174,12 @@ the charge when the battery reaches the target or the window ends. The window is
 the inverter, so if the collector were down at the end time it would recur the next day until the
 collector cleans it up.
 
+**Scheduled charges** use the same mechanism. Each owned window (manual or scheduled) has its own slot;
+the SOC limit is the highest target among them, and bit 7 and the limit are restored only when the
+last one ends. Scheduled windows are written 5 minutes before the charge starts and converted to the
+inverter's clock using the measured skew. They are not ended at the target: the battery stays full
+until the window ends.
+
 Not yet confirmed on this inverter: the behaviour above is from the references and tested against a
 simulator. Check the first real charge in LuxCloud as well.
 

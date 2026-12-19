@@ -11,13 +11,15 @@
  */
 import type Database from 'better-sqlite3';
 import { log } from './log.js';
-import { INGEST_MAX_ROWS, type ControlCommand, type ControlEvent, type IngestPayload, type IngestResponse, type Reading } from './schema.js';
+import { INGEST_MAX_ROWS, type ControlCommand, type ControlEvent, type IngestPayload, type IngestResponse, type Reading, type ScheduleItem } from './schema.js';
 
 export type PusherHooks = {
   /** Extra collector fields for each push (writes enabled, charge state). */
   status?: () => { writesEnabled: boolean; control: unknown };
   /** Called with commands from the website. */
   onCommands?: (commands: ControlCommand[]) => void;
+  /** Called with the full list of planned charges on every successful push. */
+  onSchedule?: (items: ScheduleItem[]) => void;
 };
 
 const HEARTBEAT_MS = 30_000;
@@ -153,6 +155,7 @@ export class Pusher {
     if (events.length) this.dropFromOutbox(events.length);
     const reply = (await res.json().catch(() => null)) as IngestResponse | null;
     if (reply?.commands?.length) this.hooks.onCommands?.(reply.commands);
+    if (Array.isArray(reply?.schedule)) this.hooks.onSchedule?.(reply.schedule);
     if (rows.length) {
       this.setState.run('push_cursor', String(rows[rows.length - 1]!.ts), Date.now());
       log.debug(`push: sent ${rows.length} reading(s)`);

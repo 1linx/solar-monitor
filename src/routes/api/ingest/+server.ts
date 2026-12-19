@@ -7,8 +7,10 @@ import {
   type ControlCommand,
   type IngestResponse,
   type Reading,
+  type ScheduleItem,
 } from '../../../../collector/schema.ts';
 import { parseEvents, recordCollectorControl, recordEvents, takeCommands } from '#lib/server/control.ts';
+import { scheduleForCollector } from '#lib/server/schedule.ts';
 import { safeEqual } from '#lib/server/auth.ts';
 import { serverConfig } from '#lib/server/config.ts';
 import { getDb } from '#lib/server/db.ts';
@@ -59,6 +61,7 @@ export const POST: RequestHandler = async ({ request }) => {
   const now = Date.now();
   let inserted = 0;
   let commands: ControlCommand[] = [];
+  let schedule: ScheduleItem[] = [];
   db.transaction(() => {
     let oldest = Infinity;
     for (const r of rows) {
@@ -77,9 +80,11 @@ export const POST: RequestHandler = async ({ request }) => {
     recordEvents(db, events, now);
     // Commands only go to a collector that says it will carry them out.
     if (c.writesEnabled === true) commands = takeCommands(db, now);
+    schedule = scheduleForCollector(db, now);
   })();
 
-  const res: IngestResponse = { ok: true, received: rows.length, inserted };
+  // The schedule always goes back: the collector keeps its own copy and runs it even when offline.
+  const res: IngestResponse = { ok: true, received: rows.length, inserted, schedule };
   if (commands.length) res.commands = commands;
   return json(res);
 };

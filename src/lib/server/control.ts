@@ -2,6 +2,7 @@ import type Database from 'better-sqlite3';
 import type { ControlCommand, ControlEvent } from '../../../collector/schema.ts';
 import { LIMITS } from '../../../collector/control.ts';
 import type { LogEntry } from '../types.ts';
+import { applyScheduleOutcome } from './schedule.ts';
 
 /**
  * The website's half of grid-charge control.
@@ -94,6 +95,11 @@ export function takeCommands(db: Database.Database, now = Date.now()): ControlCo
   return out;
 }
 
+const EVENT_ACTIONS = [
+  'charge_start', 'charge_stop', 'auto_stop',
+  'schedule_start', 'schedule_end', 'schedule_cancel', 'schedule_fail', 'schedule_missed',
+];
+
 /** Validate control events from the collector (authenticated, but still checked). */
 export function parseEvents(input: unknown): ControlEvent[] | string {
   if (input === undefined) return [];
@@ -102,11 +108,19 @@ export function parseEvents(input: unknown): ControlEvent[] | string {
   for (const e of input) {
     if (typeof e !== 'object' || e === null) return 'bad control event';
     const o = e as Record<string, unknown>;
-    if (!(o.commandId === null || (Number.isInteger(o.commandId) && (o.commandId as number) > 0))) return 'bad commandId';
+    const id = (v: unknown) => v === null || v === undefined || (Number.isInteger(v) && (v as number) > 0);
+    if (!id(o.commandId) || !id(o.scheduleId)) return 'bad commandId/scheduleId';
     if (typeof o.at !== 'number' || !Number.isFinite(o.at)) return 'bad event time';
-    if (typeof o.action !== 'string' || !['charge_start', 'charge_stop', 'auto_stop'].includes(o.action)) return 'bad action';
+    if (typeof o.action !== 'string' || !EVENT_ACTIONS.includes(o.action)) return 'bad action';
     if (typeof o.ok !== 'boolean' || typeof o.message !== 'string') return 'bad event';
-    out.push({ commandId: o.commandId as number | null, at: o.at, action: o.action, ok: o.ok, message: o.message.slice(0, 500) });
+    out.push({
+      commandId: (o.commandId as number | null | undefined) ?? null,
+      scheduleId: (o.scheduleId as number | null | undefined) ?? null,
+      at: o.at,
+      action: o.action,
+      ok: o.ok,
+      message: o.message.slice(0, 500),
+    });
   }
   return out;
 }
@@ -121,6 +135,10 @@ export function recordEvents(db: Database.Database, events: ControlEvent[], now 
   );
   for (const e of events) {
     const at = Math.min(e.at, now);
+    if (e.action.startsWith('schedule_')) {
+      if (e.scheduleId) applyScheduleOutcome(db, { scheduleId: e.scheduleId, action: e.action, ok: e.ok, message: e.message, at });
+      continue;
+    }
     if (e.action !== 'auto_stop' && e.commandId !== null) {
       if (finish.run(e.ok ? 'done' : 'failed', at, e.message, e.commandId, e.action).changes) continue;
     }

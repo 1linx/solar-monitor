@@ -150,6 +150,22 @@ Safety:
 - **Commands expire after 2 minutes**, so a press during an outage never fires later.
 - **Every action is logged** (`control_log`), including automatic stops, and shown on the page.
 
+### Schedule
+
+The **Schedule** tab plans charges around Octopus events. Pick the kind, the date and start time,
+and how long it lasts:
+
+| Kind | Charge window | Why |
+|---|---|---|
+| **Free electricity** | 1 minute after it starts → 1 minute before it ends | Fill the battery for free; it's then held full, so the house runs on free power for the rest of it |
+| **Low-use hour** | 2½ hours before it starts → 1 minute before | Battery full when it begins (and held full until then) |
+
+The website keeps the list; the collector gets a copy with every push, saves it, and carries the
+charges out itself, so they still happen if the internet is down at the time. It writes the inverter
+window 5 minutes before the charge and clears it when the charge ends (inverter windows repeat
+daily and have no date, so they can't be set days ahead). Removing an event mid-charge stops it within
+seconds. Charges can't cross midnight; the page says when that shortens one.
+
 Register details are in [NOTES.md](NOTES.md#holding-registers-used-for-grid-charge-control-collectorcontrolts).
 
 ### Data retention
@@ -177,7 +193,8 @@ shrinking.
 - [ ] Today (stacked day chart + SOC), Arrays (PV1 vs PV2 per kWp), History (daily/monthly kWh)
 - [x] Grid charge on demand behind `ENABLE_WRITES`: allow-listed registers, a confirmation step and
       a permanent log, queued on the server and picked up by the collector (no inbound connections)
-- [ ] Scheduled charges (free/cheap hours, expected low solar)
+- [x] Scheduled charges for Octopus free-electricity and low-use hours, run by the collector
+- [ ] Octopus API: pull free-electricity sessions and Agile prices automatically
 - [ ] Tariff awareness (e.g. Octopus Agile) for cheap-rate charging
 
 ## Credits

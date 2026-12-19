@@ -77,7 +77,7 @@ export function getLive(): LivePayload {
   };
   sweep(db, now);
   const log = recentLog(db, 10);
-  let parsed: Pick<ControlView, 'settings' | 'active'> = { settings: null, active: null };
+  let parsed: Pick<ControlView, 'settings' | 'active' | 'owned'> = { settings: null, active: null, owned: [] };
   try {
     if (get('control')?.value) parsed = JSON.parse(get('control')!.value) as typeof parsed;
   } catch {}
@@ -85,6 +85,7 @@ export function getLive(): LivePayload {
     writesEnabled: get('writes_enabled')?.value === 'true',
     settings: parsed.settings ?? null,
     active: parsed.active ?? null,
+    owned: parsed.owned ?? (parsed.active ? [parsed.active] : []),
     reportedAt: get('control')?.ts ?? null,
     busy: log.some((l) => l.status === 'pending' || l.status === 'sent'),
     log,

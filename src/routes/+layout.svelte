@@ -16,6 +16,7 @@
   const links = [
     { href: '/', label: 'Live', ready: true },
     { href: '/today', label: 'Today', ready: false },
+    { href: '/schedule', label: 'Schedule', ready: true },
     { href: '/arrays', label: 'Arrays', ready: false },
     { href: '/history', label: 'History', ready: false },
   ];

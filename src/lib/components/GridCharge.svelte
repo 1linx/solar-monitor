@@ -30,6 +30,7 @@
   });
 
   let active = $derived(control.active);
+  let scheduled = $derived(control.owned?.find((o) => o.kind !== 'manual') ?? null);
   let settings = $derived(control.settings);
   let disabled = $derived(!control.writesEnabled || control.busy || submitting);
 
@@ -43,6 +44,13 @@
     charge_start: 'Start grid charge',
     charge_stop: 'Stop grid charge',
     auto_stop: 'Charge ended automatically',
+    schedule_add: 'Added to schedule',
+    schedule_remove: 'Removed from schedule',
+    schedule_start: 'Scheduled charge started',
+    schedule_end: 'Scheduled charge finished',
+    schedule_cancel: 'Scheduled charge stopped',
+    schedule_fail: 'Scheduled charge problem',
+    schedule_missed: 'Scheduled charge missed',
   };
   function label(l: LogEntry) {
     const base = ACTIONS[l.action] ?? l.action;
@@ -82,6 +90,13 @@
       <span>
         <strong>Charging from the grid until {active.end}</strong> · target {active.targetSoc}%
         {#if s && s.battery.fromGridW > 30}· drawing {fmtW(s.battery.fromGridW)}{/if}
+      </span>
+    {:else if scheduled}
+      <span class="dot good" aria-hidden="true">●</span>
+      <span>
+        <strong>Scheduled charge ({scheduled.kind === 'free' ? 'free electricity' : 'low-use hour'}) until {scheduled.end}</strong>
+        {#if s && s.battery.fromGridW > 30}· drawing {fmtW(s.battery.fromGridW)}{/if}
+        · <a href="/schedule">Schedule</a>
       </span>
     {:else if s && s.battery.fromGridW > 30}
       <span class="dot" aria-hidden="true">●</span>
@@ -164,7 +179,7 @@
           <div>
             <dt>Window {i + 1}</dt>
             <dd>
-              {w.start === w.end ? 'Not set' : `${w.start}–${w.end}`}{#if active && active.slot === i}&nbsp;· this app{/if}
+              {w.start === w.end ? 'Not set' : `${w.start}–${w.end}`}{#if control.owned?.some((o) => o.slot === i)}&nbsp;· this app{/if}
             </dd>
           </div>
         {/each}
@@ -208,6 +223,9 @@
     font-weight: 600;
     color: var(--text-secondary);
     margin: 18px 0 6px;
+  }
+  .state a {
+    color: inherit;
   }
   .state {
     display: flex;
