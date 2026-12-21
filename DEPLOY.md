@@ -268,7 +268,7 @@ phone's Settings → Notifications.
 
 - **Login:** password (scrypt-hashed) **plus** a 6-digit authenticator code, checked together, with a
   single generic error. Each code works once. Throttled per IP and globally.
-- **Sessions:** signed, `HttpOnly`, `SameSite=Strict`, `__Host-` prefixed on HTTPS. Bound to the password
+- **Sessions:** signed, `HttpOnly`, `SameSite=Lax`, `__Host-` prefixed on HTTPS. Bound to the password
   hash and TOTP secret, so rotating either signs out everywhere.
 - **Fails closed:** if any auth secret is missing, the site serves no data at all.
 - **Headers:** strict Content-Security-Policy (scripts from this origin only, nonce-locked), HSTS,

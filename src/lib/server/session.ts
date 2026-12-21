@@ -33,7 +33,12 @@ export function startSession(cookies: Cookies, url: URL) {
   cookies.set(sessionCookieName(https(url)), createSession(key(c), serverConfig.sessionDays), {
     path: '/',
     httpOnly: true,
-    sameSite: 'strict',
+    // Lax, not Strict: Android starts the installed app (and links from other apps open the site)
+    // as a navigation from outside, and a Strict cookie isn't sent on those, so the app landed on
+    // the sign-in page with a perfectly good session. Lax still withholds the cookie from other
+    // sites' POSTs and background requests, and SvelteKit's origin check guards form posts too.
+    // Every GET is read-only; sign-out is a POST.
+    sameSite: 'lax',
     secure: https(url),
     maxAge: serverConfig.sessionDays * 86_400,
   });
