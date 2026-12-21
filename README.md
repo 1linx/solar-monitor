@@ -17,6 +17,9 @@ should work for other LuxPower/EG4 models that use the same dongle.
   from the inverter's own energy counters.
 - **Day view:** where power came from (solar, battery, grid) and went (home, battery, export) through
   any day, with the battery level underneath. Days stay available at 5-minute detail for two years.
+- **History:** totals for any period (an Octoplus event, a preset like yesterday or last month, or
+  any start and end time): home use split by source (solar, battery, grid), where the solar went,
+  battery in and out, the smart meter's figures and cost, and a comparison with your usual use.
 - **Array comparison:** the two arrays' output per installed kWp through any day, daily yield over the
   last 30 days, and a check on which PV input each array is wired to.
 - **Octopus:** your tariff, account balance and what electricity cost (bought, standing charge, earned
@@ -187,6 +190,25 @@ The page also checks that mapping. Arrays at the same tilt in the same place sho
 it says so and gives the settings to change. It also shows when in the day each input's output is
 centred: the earlier one faces further east.
 
+### History
+
+The History page gives raw numbers, not charts, for any period: pick an Octoplus event you took part
+in, a preset (today, yesterday, last 7 days, this or last month, this year), or any start and end
+time. The address keeps the period, so a bookmark reopens it.
+
+Totals come from integrating the power readings over the period, from the finest data still kept
+(10-second readings for 30 days, then 5-minute averages, then hourly). Gaps aren't filled in: if
+readings are missing, the page says how much of the period they cover. The inverter's own counters
+only count in 0.1 kWh steps and reset at midnight, so they can't give an hour's figures. For whole
+days they're shown alongside as a cross-check.
+
+Home use is split by source moment by moment: solar first, then battery, then grid. The same goes
+for where the solar went and what charged the battery. Periods on the hour or half hour also show
+the smart meter's import and export with their cost, once Octopus has sent them (usually a day or
+two later). For periods of up to a day, a "compared with usual" table averages the same times on
+the previous 10 weekdays (or weekend days). That's a rough guide to how a Saving Session went;
+Octopus uses its own baseline.
+
 ### Octopus
 
 Set `OCTOPUS_API_KEY` (Octopus dashboard → Developer settings) and the website syncs every 30 minutes:
@@ -253,7 +275,7 @@ shrinking.
 - [x] Rollups and retention on the server (raw 30 d → 5-min 2 y → hourly and daily forever)
 - [x] Arrays: both arrays per kWp, daily yield, PV1/PV2 wiring check
 - [x] Today: power in and out through the day, battery level, the day's totals
-- [ ] History (daily/monthly kWh)
+- [x] History: totals for any period or Octoplus event, by source, with meter figures
 - [x] Grid charge on demand behind `ENABLE_WRITES`: allow-listed registers, a confirmation step and
       a permanent log, queued on the server and picked up by the collector (no inbound connections)
 - [x] Scheduled charges for Octopus free-electricity and low-use hours, run by the collector

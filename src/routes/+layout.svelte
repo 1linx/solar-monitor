@@ -18,7 +18,7 @@
     { href: '/today', label: 'Today', ready: true },
     { href: '/schedule', label: 'Schedule', ready: true },
     { href: '/arrays', label: 'Arrays', ready: true },
-    { href: '/history', label: 'History', ready: false },
+    { href: '/history', label: 'History', ready: true },
     { href: '/octopus', label: 'Octopus', ready: true },
     { href: '/settings', label: 'Settings', ready: true },
   ];

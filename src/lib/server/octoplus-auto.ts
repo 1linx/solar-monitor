@@ -90,7 +90,7 @@ const CAMPAIGN_TITLE: Record<string, string> = { happy_hour: 'Happy Hour', power
 
 const dayFmt = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/London', weekday: 'short', day: 'numeric', month: 'short' });
 
-function eventTitle(e: { campaign: string; name: string; startAt: number; endAt: number }) {
+export function eventTitle(e: { campaign: string; name: string; startAt: number; endAt: number }) {
   const what = CAMPAIGN_TITLE[e.campaign] ?? (/free/i.test(e.campaign) ? 'Free electricity' : /saving/i.test(e.campaign) ? 'Saving Session' : e.name);
   return `${what}: ${dayFmt.format(e.startAt)}, ${londonHHMM(e.startAt)}–${londonHHMM(e.endAt)}`;
 }
